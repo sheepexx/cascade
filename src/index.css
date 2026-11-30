@@ -1207,11 +1207,17 @@ img {
 }
 /* The window is one em tall, whatever the line height around it, so a
    rolling digit only ever shows inside the glyph's own height. The baseline
-   still comes from the sizer, so the line itself does not move. */
+   comes from the digit drawn in ::before, so the line itself does not move.
+   At rest that digit is what shows, as ordinary text on the same pixel row
+   as its neighbours; the strip (and the clip) only take over while the
+   wheel turns, because a strip moved by a percentage can land a fraction of
+   a pixel off. */
 .rolling-number-digit {
   position: relative;
   display: inline-block;
   line-height: 1em;
+}
+.rolling-number-digit[data-rolling] {
   clip-path: inset(0 -0.3em);
 }
 /* Everything the wheels draw is generated content, so the page's text (and
@@ -1219,6 +1225,11 @@ img {
    kept in the sr-only span. */
 .rolling-number-digit::before {
   content: attr(data-digit);
+}
+.rolling-number-digit[data-rolling]::before {
+  visibility: hidden;
+}
+.rolling-number-digit:not([data-rolling]) .rolling-number-strip {
   visibility: hidden;
 }
 .rolling-number-static::before {

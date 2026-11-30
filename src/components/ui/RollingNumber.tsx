@@ -106,6 +106,9 @@ const REST = 20;
 const stripTransform = (position: number) =>
   `translateY(${(-100 * position) / CELLS}%)`;
 
+/** The roll's length in index.css (.rolling-number-strip), plus a margin. */
+const ROLL_SETTLE_MS = 620 + 120;
+
 function RollDigit({
   digit,
   direction,
@@ -116,45 +119,63 @@ function RollDigit({
   /** A wheel added after the first render rolls up from 0. */
   enter: boolean;
 }) {
+  const columnRef = useRef<HTMLSpanElement>(null);
   const stripRef = useRef<HTMLSpanElement>(null);
   const shown = useRef(enter ? 0 : digit);
   const position = useRef(REST + shown.current);
+  const settleTimer = useRef(0);
   // Written once; later moves go straight to the element so React never
   // fights the transition.
   const [initial] = useState(() => stripTransform(position.current));
 
+  // A wheel at rest shows its digit as plain text, on the same baseline and
+  // pixel row as the text beside it; the strip, which can land a fraction of
+  // a pixel off, only shows while the wheel turns. Once it stops it is also
+  // moved back, unseen, to the middle copy of its digit, so it always has
+  // room to roll either way.
+  const settle = () => {
+    window.clearTimeout(settleTimer.current);
+    const strip = stripRef.current;
+    const rest = REST + shown.current;
+    if (strip && position.current !== rest) {
+      position.current = rest;
+      snap(strip, rest);
+    }
+    columnRef.current?.removeAttribute("data-rolling");
+  };
+
   useLayoutEffect(() => {
     const strip = stripRef.current;
-    if (!strip || digit === shown.current) return;
+    const column = columnRef.current;
+    if (!strip || !column || digit === shown.current) return;
     const previous = shown.current;
     shown.current = digit;
     const steps =
       direction > 0 ? (digit - previous + 10) % 10 : -((previous - digit + 10) % 10);
-    let next = position.current + steps;
+    const next = position.current + steps;
     if (reduceMotion() || next < 0 || next >= CELLS) {
-      next = REST + digit;
-      snap(strip, next);
-    } else {
-      strip.style.transform = stripTransform(next);
+      position.current = REST + digit;
+      snap(strip, position.current);
+      column.removeAttribute("data-rolling");
+      return;
     }
+    column.setAttribute("data-rolling", "");
+    strip.style.transform = stripTransform(next);
     position.current = next;
+    // In case the transition never reports its end (the tab was hidden).
+    window.clearTimeout(settleTimer.current);
+    settleTimer.current = window.setTimeout(settle, ROLL_SETTLE_MS);
   }, [digit, direction]);
 
+  useLayoutEffect(() => () => window.clearTimeout(settleTimer.current), []);
+
   return (
-    <span className="rolling-number-digit" data-digit={digit}>
+    <span ref={columnRef} className="rolling-number-digit" data-digit={digit}>
       <span
         ref={stripRef}
         className="rolling-number-strip"
         style={{ transform: initial }}
-        onTransitionEnd={(event) => {
-          // Once a wheel stops, move it back to the middle copy of the same
-          // digit, unseen, so it always has room to roll either way.
-          const strip = event.currentTarget;
-          const rest = REST + shown.current;
-          if (position.current === rest) return;
-          position.current = rest;
-          snap(strip, rest);
-        }}
+        onTransitionEnd={settle}
       />
     </span>
   );
