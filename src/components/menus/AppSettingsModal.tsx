@@ -4,6 +4,7 @@ import { Button, INPUT_CLASS, SegmentedControl, Slider, Toggle } from "../ui/Con
 import { buttonClass } from "../ui/buttonStyles";
 import { Dropdown } from "../ui/Dropdown";
 import { SlidingHitLine } from "../ui/SlidingHitLine";
+import { CloudIcon } from "../ui/Icons";
 import { MAX_PLAYTEST_RATE, MIN_PLAYTEST_RATE } from "../../lib/playtestJudgements";
 import { formatBytes } from "../../lib/progress";
 import { formatMenuBackgroundRules } from "../../lib/menuBackground";
@@ -2072,13 +2073,14 @@ function AccountSyncIndicator({
       }`}
       title={error ?? label}
     >
-      <span
-        className={`h-1.5 w-1.5 rounded-full ${
+      <CloudIcon
+        crossed={status === "error"}
+        className={`h-3.5 w-3.5 shrink-0 transition-colors duration-200 ${
           status === "syncing"
-            ? "animate-pulse bg-sky-400"
+            ? "animate-pulse text-sky-400"
             : status === "error"
-              ? "bg-rose-500"
-              : "bg-emerald-400"
+              ? "text-rose-400"
+              : "text-emerald-400"
         }`}
       />
       <span className="truncate">{label}</span>

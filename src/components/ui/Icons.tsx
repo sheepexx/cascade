@@ -1,4 +1,134 @@
+import { useEffect, useId, useRef, type ReactNode } from "react";
+import { reduceMotion } from "../../lib/performanceMode";
+
 type IconProps = { className?: string };
+
+const SLASH = "M4 4L20 20";
+
+/**
+ * An outline icon that a slash can cross out, the way a phone's silent switch
+ * crosses out its bell: the line sweeps in from the top left, carving a gap
+ * through the shape beneath it, and sweeps back out when uncrossed, while the
+ * icon gives a little knock each time it changes.
+ */
+function SlashedIcon({
+  crossed,
+  className = "",
+  children,
+}: IconProps & { crossed: boolean; children: ReactNode }) {
+  const maskId = `icon-slash-${useId().replace(/[^a-zA-Z0-9_-]/g, "")}`;
+  const ref = useRef<SVGSVGElement>(null);
+  const shown = useRef(crossed);
+  useEffect(() => {
+    if (shown.current === crossed) return;
+    shown.current = crossed;
+    if (reduceMotion()) return;
+    ref.current?.animate(
+      [
+        { transform: "rotate(0deg) scale(1)" },
+        { transform: "rotate(-16deg) scale(0.84)", offset: 0.28 },
+        { transform: "rotate(9deg) scale(1.08)", offset: 0.6 },
+        { transform: "rotate(0deg) scale(1)" },
+      ],
+      { duration: 480, easing: "cubic-bezier(0.2, 0, 0, 1)" },
+    );
+  }, [crossed]);
+  return (
+    <svg
+      ref={ref}
+      viewBox="0 0 24 24"
+      aria-hidden="true"
+      data-crossed={crossed}
+      className={`icon-slashed ${className}`}
+    >
+      <mask id={maskId} maskUnits="userSpaceOnUse" x={0} y={0} width={24} height={24}>
+        <rect width={24} height={24} fill="white" />
+        <path
+          className="icon-slash"
+          d={SLASH}
+          pathLength={1}
+          stroke="black"
+          strokeWidth={5.5}
+          strokeLinecap="round"
+          fill="none"
+        />
+      </mask>
+      <g
+        mask={`url(#${maskId})`}
+        stroke="currentColor"
+        strokeWidth={2}
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        fill="none"
+      >
+        {children}
+      </g>
+      <path
+        className="icon-slash"
+        d={SLASH}
+        pathLength={1}
+        stroke="currentColor"
+        strokeWidth={2}
+        strokeLinecap="round"
+        fill="none"
+      />
+    </svg>
+  );
+}
+
+/** A ring when something is on, crossed out when it is off. */
+export function ToggleCircleIcon({ on, className }: IconProps & { on: boolean }) {
+  return (
+    <SlashedIcon crossed={!on} className={className}>
+      <circle cx={12} cy={12} r={8} />
+    </SlashedIcon>
+  );
+}
+
+/** A cloud, crossed out when it cannot be reached. */
+export function CloudIcon({ crossed = false, className }: IconProps & { crossed?: boolean }) {
+  return (
+    <SlashedIcon crossed={crossed} className={className}>
+      <path d="M17.5 19H9a7 7 0 1 1 6.71-9h1.79a4.5 4.5 0 1 1 0 9Z" />
+    </SlashedIcon>
+  );
+}
+
+/** A disk for saving, crossed out when the save failed. */
+export function SaveIcon({ crossed = false, className }: IconProps & { crossed?: boolean }) {
+  return (
+    <SlashedIcon crossed={crossed} className={className}>
+      <path d="M15.2 3a2 2 0 0 1 1.4.6l3.8 3.8a2 2 0 0 1 .6 1.4V19a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z" />
+      <path d="M17 21v-7a1 1 0 0 0-1-1H8a1 1 0 0 0-1 1v7M7 3v4a1 1 0 0 0 1 1h7" />
+    </SlashedIcon>
+  );
+}
+
+/** A broadcast for a live session, crossed out when it dropped. */
+export function LiveIcon({ crossed = false, className }: IconProps & { crossed?: boolean }) {
+  return (
+    <SlashedIcon crossed={crossed} className={className}>
+      <circle cx={12} cy={12} r={2} />
+      <path d="M4.9 19.1C1 15.2 1 8.8 4.9 4.9M7.8 16.2c-2.3-2.3-2.3-6.1 0-8.5M16.2 7.8c2.3 2.3 2.3 6.1 0 8.5M19.1 4.9C23 8.8 23 15.1 19.1 19" />
+    </SlashedIcon>
+  );
+}
+
+/** Tools on the bench: someone working on a map. */
+export function WrenchIcon({ className }: IconProps) {
+  return (
+    <svg viewBox="0 0 24 24" aria-hidden="true" className={className}>
+      <path
+        d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z"
+        stroke="currentColor"
+        strokeWidth={2}
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        fill="none"
+      />
+    </svg>
+  );
+}
 
 export function CloseIcon({ className }: IconProps) {
   return (

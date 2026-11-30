@@ -12,6 +12,7 @@ import type { OnlinePlayer } from "../hooks/useOnlinePresence";
 import { OpenPlayerContext } from "./openPlayerContext";
 import { POPOVER_CLASS } from "./ui/Menu";
 import { RollingNumber } from "./ui/RollingNumber";
+import { UserIcon, WrenchIcon } from "./ui/Icons";
 import { useT, type Translate } from "../lib/i18n";
 
 /** Faces previewed on the closed chip; the count covers the rest. */
@@ -40,7 +41,7 @@ const byName = (a: OnlinePlayer, b: OnlinePlayer) =>
 
 /**
  * Who else is around, docked in the menu's bottom-left corner opposite the
- * version line. Closed, it is a chip with a few faces, a status dot and a
+ * version line. Closed, it is a chip with a few faces, a person icon and a
  * count. Hovering or clicking it lists everyone online and, dimmed below
  * them, who was here recently.
  */
@@ -193,10 +194,9 @@ export function MenuPresence({
           </span>
         )}
         <span className="flex items-center gap-1.5">
-          <span
-            aria-hidden
-            className={`h-1.5 w-1.5 rounded-full ${
-              anyoneOnline ? "bg-emerald-400" : "bg-slate-500"
+          <UserIcon
+            className={`h-3.5 w-3.5 shrink-0 transition-colors duration-200 ${
+              anyoneOnline ? "text-emerald-400" : "text-slate-500"
             }`}
           />
           <span className={anyoneOnline ? "text-slate-100" : "text-slate-400"}>
@@ -304,9 +304,12 @@ function PresenceRow({ player: p, onDone }: { player: OnlinePlayer; onDone: () =
           {p.username}
         </span>
         <span
-          className={`block truncate text-xs ${p.online ? "text-slate-400" : "text-slate-500"}`}
+          className={`flex min-w-0 items-center gap-1 text-xs ${p.online ? "text-slate-400" : "text-slate-500"}`}
         >
-          {detail}
+          {p.online && p.status && (
+            <WrenchIcon className="h-3 w-3 shrink-0 text-emerald-400" />
+          )}
+          <span className="truncate">{detail}</span>
         </span>
       </span>
     </>

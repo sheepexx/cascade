@@ -1,5 +1,6 @@
 import { useState, type ReactNode } from "react";
 import { buttonClass } from "../ui/buttonStyles";
+import { UserIcon, WrenchIcon } from "../ui/Icons";
 import { useT } from "../../lib/i18n";
 import { relativeTime } from "./socialUtils";
 import { countryFlagUrl, type Presence, type ProfileCard } from "../../lib/social";
@@ -129,7 +130,11 @@ export function PresenceLine({ presence, className = "" }: { presence: Presence 
   if (presence.online) {
     return (
       <span className={`flex min-w-0 items-center gap-1.5 ${className}`}>
-        <span aria-hidden className="h-1.5 w-1.5 shrink-0 rounded-full bg-emerald-400" />
+        {presence.activity ? (
+          <WrenchIcon className="h-[1.05em] w-[1.05em] shrink-0 text-emerald-400" />
+        ) : (
+          <UserIcon className="h-[1.05em] w-[1.05em] shrink-0 text-emerald-400" />
+        )}
         <span className="truncate">
           {presence.activity ? t("social.onlineMapping", { title: presence.activity }) : t("social.online")}
         </span>

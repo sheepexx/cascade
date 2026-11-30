@@ -14,7 +14,7 @@ import type { SettingsTab } from "../components/menus/AppSettingsModal";
 import { NotificationInbox } from "../components/NotificationInbox";
 import { NowPlaying } from "../components/NowPlaying";
 import { HistoryPopover } from "../components/ui/HistoryPopover";
-import { RedoIcon, UndoIcon } from "../components/ui/Icons";
+import { LiveIcon, RedoIcon, SaveIcon, UndoIcon } from "../components/ui/Icons";
 import { Menu } from "../components/ui/Menu";
 import { CommentIcon, UsersIcon } from "../components/ui/StartIcons";
 import type { CollabStatus } from "../hooks/useCollab";
@@ -35,6 +35,13 @@ import type { ModalId } from "./appTypes";
 import { PhoneIcon } from "../components/mobile/PhoneIcon";
 import { PhoneMenu } from "../components/mobile/PhoneMenu";
 import type { PaletteCommand } from "../components/ui/CommandPalette";
+
+/** The save status icon's colour: amber while saving, green once saved. */
+const SAVE_ICON_TONE = {
+  saving: "animate-pulse text-amber-300",
+  saved: "text-emerald-400",
+  error: "text-rose-400",
+} as const;
 
 /**
  * The bar along the top of the editor: the File and More menus, undo, redo and
@@ -208,7 +215,7 @@ export function AppHeader({
         <span className="block truncate text-xs text-slate-400">{hasProject ? `${active.name} · ${active.keyCount}K${!canEdit ? ` · ${t("nav.viewOnly")}` : ""}` : "VSRG Editor"}</span>
       </button>
       {hasProject && saveStatus && <button type="button" className="phone-save-status flex h-11 items-center gap-1 px-1 text-xs" onClick={() => void handleSave()} aria-label={saveStatus === "error" ? t("file.saveFailed") : t("file.saveLocally")}>
-        <span className={`h-1.5 w-1.5 rounded-full ${saveStatus === "error" ? "bg-rose-400" : saveStatus === "saving" ? "animate-pulse bg-amber-300" : "bg-emerald-400"}`} /><span>{saveStatus === "saving" ? t("file.saving") : saveStatus === "saved" ? t("file.saved") : t("file.saveFailed")}</span>
+        <SaveIcon crossed={saveStatus === "error"} className={`h-3.5 w-3.5 shrink-0 transition-colors duration-200 ${SAVE_ICON_TONE[saveStatus]}`} /><span>{saveStatus === "saving" ? t("file.saving") : saveStatus === "saved" ? t("file.saved") : t("file.saveFailed")}</span>
       </button>}
       <button type="button" className="phone-icon-button" aria-label={t("mobile.allTools")} onClick={() => phone.onMenuOpen(true)}><PhoneIcon name="more" /></button>
     </header>}
@@ -590,19 +597,14 @@ export function AppHeader({
                     ? `${t("file.saveFailed")}: ${saveErrorDetail}`
                     : undefined
                 }
-                // Status as text beside a dot: present, never a badge.
+                // Status as text beside an icon: present, never a badge.
                 className={`h-8 items-center gap-1.5 px-2 text-xs transition ${lg ? "flex" : "hidden"} ${
                   saveStatus === "error" ? "text-rose-300" : "text-slate-400"
                 }`}
               >
-                <span
-                  className={`h-1.5 w-1.5 rounded-full ${
-                    saveStatus === "saving"
-                      ? "animate-pulse bg-amber-300"
-                      : saveStatus === "saved"
-                        ? "bg-emerald-300"
-                        : "bg-red-300"
-                  }`}
+                <SaveIcon
+                  crossed={saveStatus === "error"}
+                  className={`h-3.5 w-3.5 shrink-0 transition-colors duration-200 ${SAVE_ICON_TONE[saveStatus]}`}
                 />
                 <span className={xl ? "inline" : "hidden"}>
                   {saveStatus === "saving"
@@ -626,13 +628,14 @@ export function AppHeader({
                   : t("collab.offline")
             }
           >
-            <span
-              className={`h-1.5 w-1.5 rounded-full ${
+            <LiveIcon
+              crossed={collab.status !== "connected" && collab.status !== "connecting"}
+              className={`h-3.5 w-3.5 shrink-0 transition-colors duration-200 ${
                 collab.status === "connected"
-                  ? "bg-emerald-400"
+                  ? "text-emerald-400"
                   : collab.status === "connecting"
-                    ? "animate-pulse bg-amber-400"
-                    : "bg-rose-500"
+                    ? "animate-pulse text-amber-400"
+                    : "text-rose-400"
               }`}
             />
             <span className="text-slate-400">{t("app.live")}</span>

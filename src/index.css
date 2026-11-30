@@ -1165,6 +1165,28 @@ img {
   opacity: 0;
 }
 
+/* The slash that crosses out an icon (receptors off, cloud unreachable):
+   it draws in from the top left and retracts the same way, then hides so no
+   round cap is left behind as a dot. */
+.icon-slash {
+  stroke-dasharray: 1 2;
+  stroke-dashoffset: 0;
+  transition: stroke-dashoffset 320ms var(--ease-emphasized);
+}
+.icon-slashed[data-crossed="false"] .icon-slash {
+  stroke-dashoffset: 1.05;
+  opacity: 0;
+  transition:
+    stroke-dashoffset 260ms var(--ease-standard),
+    opacity 0s linear 260ms;
+}
+@media (prefers-reduced-motion: reduce) {
+  .icon-slash,
+  .icon-slashed[data-crossed="false"] .icon-slash {
+    transition: none;
+  }
+}
+
 /* The rate button's gauge: the needle swings up the dial while it is open. */
 .rate-icon-needle {
   transform-origin: 12px 17.5px;

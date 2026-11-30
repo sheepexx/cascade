@@ -86,6 +86,7 @@ import {
 import { Menu } from "./ui/Menu";
 import { SnapBadge } from "./ui/SnapBadge";
 import { RollingInText } from "./ui/RollingNumber";
+import { ToggleCircleIcon } from "./ui/Icons";
 import { DifficultyClipLabel } from "./ui/DifficultyClipLabel";
 import { t } from "../lib/i18n/core";
 import { FONT_STACK as CANVAS_FONT_STACK } from "../lib/fontStack";
@@ -3282,9 +3283,9 @@ export function ManiaEditor(props: ManiaEditorProps) {
             props.zenMode ? "-translate-y-1 opacity-0" : ""
           }`}
         >
-          <span
-            aria-hidden
-            className={`h-1.5 w-1.5 rounded-full ${receptorsOn ? "bg-emerald-400" : "bg-slate-600"}`}
+          <ToggleCircleIcon
+            on={receptorsOn}
+            className={`h-3.5 w-3.5 shrink-0 transition-colors duration-200 ${receptorsOn ? "text-slate-200" : "text-slate-500"}`}
           />
           {receptorsOn ? t("editor.receptorsOn") : t("editor.receptorsOff")}
         </div>
