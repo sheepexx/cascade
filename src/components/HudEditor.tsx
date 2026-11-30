@@ -19,10 +19,11 @@ import {
   type PlayfieldBounds,
   MAX_HUD_SCALE,
   MIN_HUD_SCALE,
-  hudPlacement,
   isDefaultPlacement,
-  withPlacement,
+  placementOf,
+  placementPatch,
 } from "../lib/hudLayout";
+import { MAX_SKIN_SCALE, MIN_SKIN_SCALE } from "../lib/playtestSkin";
 import {
   AUDIO_OFFSET_SLIDER_MS,
   MAX_HIT_POSITION,
@@ -574,6 +575,7 @@ const GROUPS: { label: MessageKey; targets: HudTarget[] }[] = [
  */
 export function HudEditorPanel({
   settings,
+  osuLayoutActive = false,
   savedSkinNames,
   hitLight,
   onHitLight,
@@ -583,6 +585,8 @@ export function HudEditorPanel({
   onDone,
 }: {
   settings: PlaytestSettings;
+  /** osu! skin layout is on with a skin in use: the skin places some elements. */
+  osuLayoutActive?: boolean;
   savedSkinNames: string[];
   /** App-level, so the editor and playtest agree about it. */
   hitLight: boolean;
@@ -594,11 +598,11 @@ export function HudEditorPanel({
 }) {
   const t = useT();
   const place = (id: HudElementId, placement: HudPlacement) =>
-    onPatch({ hud: withPlacement(settings.hud, id, placement) });
+    onPatch(placementPatch(settings, id, placement, osuLayoutActive));
   const visible = (id: HudElementId) => settings[HUD_VISIBILITY[id]] === true;
   const setVisible = (id: HudElementId, value: boolean) =>
     onPatch({ [HUD_VISIBILITY[id]]: value } as Partial<PlaytestSettings>);
-  const moved = HUD_ELEMENTS.some((id) => !isDefaultPlacement(hudPlacement(settings.hud, id)));
+  const moved = HUD_ELEMENTS.some((id) => !isDefaultPlacement(placementOf(settings, id, osuLayoutActive)));
   // A skin picked earlier and since removed stays listed, so the select can
   // still show what is stored rather than silently falling back.
   const skinOptions =
@@ -626,7 +630,7 @@ export function HudEditorPanel({
     const element = elementOf(target);
     if (element) {
       // Untouched elements stay quiet; only changed ones show their size.
-      const placement = hudPlacement(settings.hud, element);
+      const placement = placementOf(settings, element, osuLayoutActive);
       return isDefaultPlacement(placement) ? "" : `${Math.round(placement.scale * 100)}%`;
     }
     switch (target) {
@@ -635,7 +639,7 @@ export function HudEditorPanel({
       case "timing":
         return `${settings.audioOffsetMs > 0 ? "+" : ""}${settings.audioOffsetMs} ms`;
       case "playfield":
-        return `${Math.round(settings.zoom * 100)}%`;
+        return `${Math.round((osuLayoutActive ? settings.skinScale : settings.zoom) * 100)}%`;
       case "skin":
         return skinSummary;
       case "hitLight":
@@ -648,9 +652,14 @@ export function HudEditorPanel({
   const controls = (target: HudTarget) => {
     const element = elementOf(target);
     if (element) {
-      const placement = hudPlacement(settings.hud, element);
+      const placement = placementOf(settings, element, osuLayoutActive);
+      const skinPlaced =
+        osuLayoutActive && (element === "combo" || element === "judgement" || element === "accuracy");
       return (
         <>
+          {skinPlaced && (
+            <p className="text-xs leading-relaxed text-slate-400">{t("hud.drawnBySkin")}</p>
+          )}
           <SliderRow
             label={t("hud.size")}
             value={placement.scale}
@@ -762,6 +771,7 @@ export function HudEditorPanel({
         );
       case "skin":
         return (
+          <>
           <Dropdown
             aria-label={t("nav.skin")}
             value={playtestSkinValue(settings.skin)}
@@ -781,19 +791,43 @@ export function HudEditorPanel({
               })),
             ]}
           />
+          <Row label={t("settings.osuLayout")}>
+            <Toggle
+              size="sm"
+              checked={settings.osuLayout}
+              onChange={(osuLayout) => onPatch({ osuLayout })}
+              aria-label={t("settings.osuLayout")}
+            />
+          </Row>
+          <p className="text-xs leading-relaxed text-slate-400">{t("settings.osuLayoutHint")}</p>
+          </>
         );
       case "playfield":
         return (
           <>
-            <SliderRow
-              label={t("settings.zoom")}
-              value={settings.zoom}
-              min={0.5}
-              max={3}
-              step={0.05}
-              display={`${Math.round(settings.zoom * 100)}%`}
-              onChange={(zoom) => onPatch({ zoom })}
-            />
+            {osuLayoutActive ? (
+              // In osu! skin layout 100% is the size the skin was made for;
+              // the columns, notes and keys grow together, the rest stays.
+              <SliderRow
+                label={t("settings.zoom")}
+                value={settings.skinScale}
+                min={MIN_SKIN_SCALE}
+                max={MAX_SKIN_SCALE}
+                step={0.05}
+                display={`${Math.round(settings.skinScale * 100)}%`}
+                onChange={(skinScale) => onPatch({ skinScale })}
+              />
+            ) : (
+              <SliderRow
+                label={t("settings.zoom")}
+                value={settings.zoom}
+                min={0.5}
+                max={3}
+                step={0.05}
+                display={`${Math.round(settings.zoom * 100)}%`}
+                onChange={(zoom) => onPatch({ zoom })}
+              />
+            )}
             <SliderRow
               label={t("settings.backgroundDim")}
               value={settings.backgroundDim}
@@ -858,7 +892,13 @@ export function HudEditorPanel({
       reset={{
         label: t("hud.resetLayout"),
         disabled: !moved,
-        onReset: () => onPatch({ hud: {} }),
+        // Resets the layout being edited: the skin's pieces in osu! skin layout.
+        onReset: () =>
+          onPatch(
+            osuLayoutActive
+              ? { hud: {}, skinHud: {}, skinScale: 1 }
+              : { hud: {} },
+          ),
       }}
     />
   );

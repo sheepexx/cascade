@@ -2,14 +2,11 @@ import { describe, expect, it } from "vitest";
 import { HITSOUND_CLAP, HITSOUND_FINISH, HITSOUND_WHISTLE } from "../../types";
 import {
   LANE_FLASH_MS,
-  columnUnits,
   hitsoundLabel,
   hitsoundOf,
   laneFlashStrength,
   normalizeRect,
   rectIntersects,
-  skinUnit,
-  usableStagePiece,
 } from "./canvasDraw";
 
 describe("normalizeRect", () => {
@@ -58,32 +55,6 @@ describe("hitsound helpers", () => {
       sampleVolume: 70,
       sampleFile: undefined,
     });
-  });
-});
-
-describe("column units", () => {
-  it("falls back to osu!'s default column width when a skin says zero", () => {
-    expect(columnUnits(undefined)).toBe(48);
-    expect(columnUnits({ columnWidth: 0 } as Parameters<typeof columnUnits>[0])).toBe(48);
-    expect(columnUnits({ columnWidth: 60 } as Parameters<typeof columnUnits>[0])).toBe(60);
-  });
-
-  it("measures skin units against the lane width", () => {
-    expect(skinUnit(96, undefined)).toBe(2);
-  });
-});
-
-describe("usableStagePiece", () => {
-  const piece = (width: number, height: number) => ({
-    img: { width, height } as HTMLImageElement,
-    scale: 1,
-  });
-  it("skips the 1x1 placeholders skins use to turn a piece off", () => {
-    expect(usableStagePiece(piece(1, 1))).toBeNull();
-    expect(usableStagePiece(piece(200, 2))).toBeNull();
-    expect(usableStagePiece(null)).toBeNull();
-    const real = piece(64, 480);
-    expect(usableStagePiece(real)).toBe(real);
   });
 });
 

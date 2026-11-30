@@ -137,3 +137,23 @@ describe("autoplay presses", () => {
     expect(judgements(e.press(0, 1020, "b"))).toEqual(["b:rice:max", "a:rice:miss"]);
   });
 });
+
+describe("finished", () => {
+  it("is done once every note and hold end is judged", () => {
+    const e = engine([rice("a", 0, 1000), hold("b", 1, 1500, 2000)]);
+    expect(e.finished()).toBe(false);
+    e.press(0, 1000);
+    expect(e.finished()).toBe(false);
+    e.press(1, 1500);
+    expect(e.finished()).toBe(false);
+    e.release(1, 2000);
+    expect(e.finished()).toBe(true);
+  });
+
+  it("counts misses as judged, and a run with nothing left as done", () => {
+    const e = engine([rice("a", 0, 1000)]);
+    e.update(5000);
+    expect(e.finished()).toBe(true);
+    expect(engine([rice("a", 0, 1000)], 2000).finished()).toBe(true);
+  });
+});

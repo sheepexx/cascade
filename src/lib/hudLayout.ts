@@ -141,6 +141,40 @@ export function normalizeHudLayout(saved: unknown): PlaytestSettings["hud"] {
   return out;
 }
 
+/** The HUD elements a skin draws itself in osu! skin layout. */
+export const SKIN_HUD_ELEMENTS: readonly HudElementId[] = ["combo", "judgement", "accuracy"];
+
+export function isSkinHudElement(id: HudElementId): boolean {
+  return SKIN_HUD_ELEMENTS.includes(id);
+}
+
+/**
+ * Where an element sits. In osu! skin layout the skin's own combo, hit burst
+ * and score keep placements of their own, so moving them never disturbs the
+ * layout of Cascade's HUD, and the other way round.
+ */
+export function placementOf(
+  settings: PlaytestSettings,
+  id: HudElementId,
+  osuLayout: boolean,
+): HudPlacement {
+  return osuLayout && isSkinHudElement(id)
+    ? hudPlacement(settings.skinHud, id)
+    : hudPlacement(settings.hud, id);
+}
+
+/** The settings change that moves an element to `placement`. */
+export function placementPatch(
+  settings: PlaytestSettings,
+  id: HudElementId,
+  placement: HudPlacement,
+  osuLayout: boolean,
+): Partial<PlaytestSettings> {
+  return osuLayout && isSkinHudElement(id)
+    ? { skinHud: withPlacement(settings.skinHud ?? {}, id, placement) }
+    : { hud: withPlacement(settings.hud, id, placement) };
+}
+
 /** The layout with one element moved, leaving defaults out of it. */
 export function withPlacement(
   hud: PlaytestSettings["hud"],

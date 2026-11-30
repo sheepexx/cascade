@@ -10,7 +10,7 @@ import { isSnapPresetId, normalizeCustomDivisors } from "../lib/snapPresets";
 import { normalizePlaytestTiming } from "../lib/playtestClock";
 import { normalizePlaytestKeybinds } from "../lib/playtestKeybinds";
 import { normalizeHudLayout, normalizePhoneHud } from "../lib/hudLayout";
-import { normalizePlaytestSkin } from "../lib/playtestSkin";
+import { normalizePlaytestSkin, normalizeSkinScale } from "../lib/playtestSkin";
 import { normalizeMapOverviewLayout } from "../lib/mapOverview";
 import { isDockCorner, normalizeDockLayout } from "../lib/editorDock";
 import { normalizeTheme } from "../lib/theme";
@@ -66,6 +66,8 @@ export function normalizeAppSettings(
       ? prefs.altWheelAction
       : DEFAULT_APP_SETTINGS.altWheelAction,
     showMapOverview: prefs?.showMapOverview === true,
+    skinStageArt: prefs?.skinStageArt !== false,
+    skinLaneCover: prefs?.skinLaneCover !== false,
     mapOverview: normalizeMapOverviewLayout(prefs?.mapOverview),
     editorLayout: normalizeDockLayout(prefs?.editorLayout),
     ppCorner: isDockCorner(prefs?.ppCorner) ? prefs.ppCorner : DEFAULT_APP_SETTINGS.ppCorner,
@@ -79,6 +81,9 @@ export function normalizeAppSettings(
       hud: normalizeHudLayout(playtestPrefs?.hud),
       phoneHud: normalizePhoneHud(playtestPrefs?.phoneHud),
       skin: normalizePlaytestSkin(playtestPrefs?.skin),
+      osuLayout: playtestPrefs?.osuLayout !== false,
+      skinScale: normalizeSkinScale(playtestPrefs?.skinScale),
+      skinHud: normalizeHudLayout(playtestPrefs?.skinHud),
       humanize: normalizeHumanize(playtestPrefs?.humanize),
       skill: {
         ...DEFAULT_APP_SETTINGS.playtest.skill,

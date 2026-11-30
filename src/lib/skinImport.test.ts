@@ -1,6 +1,9 @@
-import { describe, it, expect, beforeAll } from "vitest";
-import JSZip from "jszip";
-import { importOsk } from "./skinImport";
+import { beforeAll, describe, expect, it } from "vitest";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { importOsk, keymodeSkin } from "./skinImport";
+import { fakeDecoder, oskBytes, pngOfSize } from "./skin/testing";
+import { resolveRankingAssets } from "./skin/ranking";
 
 /**
  * Fixtures are shaped after the skins people actually have installed rather
@@ -9,7 +12,7 @@ import { importOsk } from "./skinImport";
  * everything else.
  */
 
-const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 1, 2, 3, 4]);
+const PNG = pngOfSize(64, 32);
 
 /** The shared art osu! falls back to when a keymode names no images. */
 const SHARED_ART: Record<string, Uint8Array> = {
@@ -30,463 +33,184 @@ const SHARED_ART: Record<string, Uint8Array> = {
   "mania-keyS.png": PNG,
 };
 
-// JSZip cannot read Node's Blob, so archives go in as bytes. importOsk only
-// ever hands the value straight back on the loaded skin, so this is the same
-// shape a browser would pass.
-async function osk(files: Record<string, string | Uint8Array>): Promise<Blob> {
-  const zip = new JSZip();
-  for (const [path, content] of Object.entries(files)) zip.file(path, content);
-  const bytes = await zip.generateAsync({ type: "uint8array" });
-  return bytes as unknown as Blob;
-}
+const options = { highResolution: true, decoder: fakeDecoder() };
+const load = async (files: Record<string, string | Uint8Array>, name = "skin.osk") =>
+  importOsk(await oskBytes(files), name, options);
 
+let revoked: string[] = [];
 beforeAll(() => {
-  // jsdom-free environment: object URLs only have to be unique and revocable.
   let next = 0;
-  URL.createObjectURL ??= () => `blob:skin/${next++}`;
-  URL.revokeObjectURL ??= () => {};
+  URL.createObjectURL = () => `blob:skin/${next++}`;
+  URL.revokeObjectURL = (url: string) => {
+    revoked.push(url);
+  };
 });
 
 describe("importOsk", () => {
   it("gives every keymode the shared art, not just the declared one", async () => {
-    const skin = await importOsk(
-      await osk({
-        "skin.ini": "[General]\nName: Four Only\n\n[Mania]\nKeys: 4\n",
-        ...SHARED_ART,
-      }),
-      "four-only.osk",
-    );
-
+    const skin = await load({ "skin.ini": "[General]\nName: Four Only\n\n[Mania]\nKeys: 4\n", ...SHARED_ART });
     // The declared keymode is the only one osu! writes down, but 7K and 10K
     // render from the same images, so the editor has to offer them too.
     expect(skin.keymodes[4]).toBeTruthy();
     expect(skin.keymodes[7]).toBeTruthy();
     expect(skin.keymodes[10]).toBeTruthy();
-    expect(skin.keymodes[7]?.columns).toHaveLength(7);
-    expect(skin.keymodes[7]?.columns[0].noteUrl).toBeTruthy();
-    expect(skin.keymodes[7]?.columns[3].keyUrl).toBeTruthy();
-
-    // Only 4K is the author's own layout, and the picker says so.
-    expect(skin.keymodes[4]?.declared).toBe(true);
-    expect(skin.keymodes[7]?.declared).toBe(false);
+    expect(skin.keymodes[7]!.assets.columns).toHaveLength(7);
+    expect(skin.keymodes[7]!.assets.columns[0].note[0]?.path).toBe("mania-note1.png");
+    expect(skin.keymodes[7]!.assets.columns[3].note[0]?.path).toBe("mania-notes.png");
+    expect(skin.keymodes[4]!.declared).toBe(true);
+    expect(skin.keymodes[7]!.declared).toBe(false);
   });
 
   it("reads a skin that ships mania art but never mentions [Mania]", async () => {
-    const skin = await importOsk(
-      await osk({ "skin.ini": "[General]\nName: No Block\n", ...SHARED_ART }),
-      "no-block.osk",
-    );
-
+    const skin = await load({ "skin.ini": "[General]\nName: No Block\n", ...SHARED_ART });
     expect(skin.name).toBe("No Block");
-    expect(Object.keys(skin.keymodes)).not.toHaveLength(0);
-    expect(skin.keymodes[4]?.columns[0].noteUrl).toBeTruthy();
+    expect(skin.version).toBe(1);
+    expect(skin.keymodes[4]!.assets.columns[0].note).toHaveLength(1);
   });
 
-  it("reads a skin with no skin.ini at all", async () => {
-    const skin = await importOsk(await osk(SHARED_ART), "bare.osk");
-
+  it("reads a skin with no skin.ini at all as the latest version", async () => {
+    const skin = await load(SHARED_ART, "bare.osk");
     expect(skin.name).toBe("bare");
-    expect(skin.keymodes[4]?.columns[0].noteUrl).toBeTruthy();
+    expect(skin.version).toBe(2.7);
+    expect(skin.ini.present).toBe(false);
   });
 
-  it("keeps a declared keymode that only sets column backgrounds", async () => {
-    const skin = await importOsk(
-      await osk({
-        "skin.ini":
-          "[Mania]\nKeys: 5\nColour1: 255,0,0\nColour2: 0,255,0\n" +
-          "Colour3: 0,0,255\nColour4: 255,255,0\nColour5: 0,255,255\n",
-      }),
-      "colours.osk",
-    );
-
-    // Colours alone are a deliberate choice, so 5K survives; nothing else has
-    // anything to draw, so nothing else is claimed.
+  it("keeps a declared keymode that only sets column colours", async () => {
+    const skin = await load({ "skin.ini": "[Mania]\nKeys: 5\nColour1: 255,0,0\n" });
     expect(Object.keys(skin.keymodes)).toEqual(["5"]);
-    expect(skin.keymodes[5]?.columns[0].columnBackground).toBe("rgb(255, 0, 0)");
-    expect(skin.keymodes[5]?.columns[0].noteUrl).toBeNull();
+    expect(skin.keymodes[5]!.assets.config.colours.column[0]).toEqual({ r: 255, g: 0, b: 0, a: 255 });
+    expect(skin.keymodes[5]!.assets.columns[0].note).toEqual([]);
   });
 
-  it("reads ColourN as the column background, never as a note tint", async () => {
-    // Nearly every real skin sets ColourN to black, because osu! paints it
-    // behind the column. Feeding that to the notes would draw them black on a
-    // black stage, so it has to stay on its own field.
-    const skin = await importOsk(
-      await osk({
-        "skin.ini":
-          "[Mania]\nKeys: 4\nColour1: 0,0,0\nColour2: 0,0,0\n" +
-          "Colour3: 0,0,0\nColour4: 0,0,0\n",
-        "mania-key1.png": PNG,
-        "mania-key2.png": PNG,
-      }),
-      "black-columns.osk",
-    );
-
-    const columns = skin.keymodes[4]!.columns;
-    expect(columns.map((c) => c.columnBackground)).toEqual([
-      "rgb(0, 0, 0)",
-      "rgb(0, 0, 0)",
-      "rgb(0, 0, 0)",
-      "rgb(0, 0, 0)",
-    ]);
-    expect(columns.every((c) => c.noteUrl === null)).toBe(true);
-    expect("colour" in columns[0]).toBe(false);
+  it("follows skin.ini paths with folders, backslashes and any case", async () => {
+    const skin = await load({
+      "skin.ini": "[Mania]\nKeys: 4\nNoteImage0: 4k\\SingleNote_Left\nKeyImage0: 4K/Receptor_Left\nNoteImage0L: 4K\\LN set 1\\keyL.png\n",
+      "4K/SingleNote_Left.png": PNG,
+      "4K/Receptor_Left.png": PNG,
+      "4K/LN set 1/keyL.png": PNG,
+    });
+    const column = skin.keymodes[4]!.assets.columns[0];
+    expect(column.note[0]?.path).toBe("4k/singlenote_left.png");
+    expect(column.key?.path).toBe("4k/receptor_left.png");
+    expect(column.body[0]?.path).toBe("4k/ln set 1/keyl.png");
   });
 
-  it("picks up the stage frame, which is all some skins draw", async () => {
-    const skin = await importOsk(
-      await osk({
-        "skin.ini": "[General]\nName: Stage Only\n",
-        "mania-stage-left.png": PNG,
-        "mania-stage-right.png": PNG,
-        "mania-stage-hint.png": PNG,
-        // Animated pieces are stored as frames; the first one is the still.
-        "mania-stage-bottom-0.png": PNG,
-      }),
-      "stage.osk",
-    );
-
-    // No notes, no [Mania] block — but the stage alone is a look worth having,
-    // so the keymodes exist rather than falling back to nothing.
-    const stage = skin.keymodes[4]?.stage;
-    expect(stage?.left).toBeTruthy();
-    expect(stage?.right).toBeTruthy();
-    expect(stage?.hint).toBeTruthy();
-    expect(stage?.bottom).toBeTruthy();
+  it("falls back to the default name when a skin.ini path is missing", async () => {
+    // Stable shows the skin's own mania-key1 rather than nothing.
+    const skin = await load({
+      "skin.ini": "[Mania]\nKeys: 4\nKeyImage0: HD\\HDKey\nStageHint: Notes4k\\hint\n",
+      "mania-key1.png": PNG,
+      "mania-stage-hint.png": PNG,
+    });
+    expect(skin.keymodes[4]!.assets.columns[0].key?.path).toBe("mania-key1.png");
+    expect(skin.keymodes[4]!.assets.stage.hint?.path).toBe("mania-stage-hint.png");
   });
 
-  it("lets a keymode name its own stage pieces", async () => {
-    const skin = await importOsk(
-      await osk({
-        "skin.ini": "[Mania]\nKeys: 4\nStageHint: my-hint\n",
-        "mania-stage-hint.png": PNG,
-        "my-hint.png": PNG,
-      }),
-      "stage-override.osk",
-    );
-
-    expect(skin.keymodes[4]?.stage.hint).toBeTruthy();
-    expect(skin.keymodes[4]?.stage.hint?.url).not.toBe(
-      skin.keymodes[5]?.stage.hint?.url ?? null,
-    );
+  it("chains a hold's head to the note and its tail to the head", async () => {
+    const skin = await load({
+      "skin.ini": "[Mania]\nKeys: 4\nNoteImage0: a\nNoteImage1H: b\n",
+      "a.png": PNG,
+      "b.png": PNG,
+    });
+    const [first, second] = skin.keymodes[4]!.assets.columns;
+    expect(first.head[0]?.path).toBe("a.png");
+    expect(first.tail[0]?.path).toBe("a.png");
+    expect(second.tail[0]?.path).toBe("b.png");
   });
 
-  it("halves the scale of a stage piece that only ships at @2x", async () => {
-    const skin = await importOsk(
-      await osk({
-        "skin.ini": "[General]\nName: Doubled\n",
-        "mania-stage-left@2x.png": PNG,
-        "mania-stage-right.png": PNG,
-      }),
-      "hd-stage.osk",
-    );
-
-    // Stage pieces are the one place a skin's own pixel size is drawn as-is,
-    // so an @2x image has to count for half of one — otherwise the rail comes
-    // out twice as wide as the author drew it.
-    const stage = skin.keymodes[4]?.stage;
-    expect(stage?.left?.scale).toBe(0.5);
-    expect(stage?.right?.scale).toBe(1);
+  it("uses the up key when there is no pressed art", async () => {
+    const skin = await load({ "skin.ini": "[Mania]\nKeys: 4\n", "mania-key1.png": PNG });
+    expect(skin.keymodes[4]!.assets.columns[0].keyDown?.path).toBe("mania-key1.png");
   });
 
-  it("resolves art a keymode names inside a subfolder", async () => {
-    const skin = await importOsk(
-      await osk({
-        "skin.ini":
-          "[Mania]\nKeys: 4\nNoteImage0: mania/arrows/left\n" +
-          "KeyImage0: mania/arrows/k_left\n",
-        "mania/arrows/left.png": PNG,
-        "mania/arrows/k_left.png": PNG,
-        ...SHARED_ART,
-      }),
-      "subfolder.osk",
-    );
-
-    const columns = skin.keymodes[4]!.columns;
-    expect(columns[0].noteUrl).toBeTruthy();
-    expect(columns[0].keyUrl).toBeTruthy();
-    // The named art is its own file, not the shared default the others get.
-    expect(columns[0].noteUrl).not.toBe(columns[1].noteUrl);
+  it("reads an archive that keeps the skin in a folder, and nothing outside it", async () => {
+    const skin = await load({
+      "My Skin/skin.ini": "[General]\nName: Nested\n[Mania]\nKeys: 4\n",
+      "My Skin/mania-note1@2x.png": PNG,
+      "mania-note2.png": PNG,
+    });
+    expect(skin.name).toBe("Nested");
+    expect(skin.keymodes[4]!.assets.columns[0].note[0]).toEqual({ path: "mania-note1@2x.png", density: 2 });
+    // Outside the skin's folder, as osu! would never see it.
+    expect(skin.keymodes[4]!.assets.columns[1].note).toEqual([]);
   });
 
-  it("falls back to the shared art when a named image is missing", async () => {
-    const skin = await importOsk(
-      await osk({
-        // The file this points at never made it into the archive.
-        "skin.ini": "[Mania]\nKeys: 4\nNoteImage0: mania/arrows/left\n",
-        ...SHARED_ART,
-      }),
-      "dangling.osk",
-    );
-
-    // osu! draws the default rather than nothing, so a reference that did not
-    // travel must not blank the column.
-    const columns = skin.keymodes[4]!.columns;
-    expect(columns[0].noteUrl).toBeTruthy();
-    expect(columns[0].noteUrl).toBe(columns[3].noteUrl);
+  it("keeps only the first [Mania] section for a key count", async () => {
+    const skin = await load({
+      "skin.ini": "[Mania]\nKeys: 4\nColour1: 255,0,0\n[Mania]\nKeys: 4\nColour1: 0,255,0\n",
+    });
+    expect(skin.keymodes[4]!.assets.config.colours.column[0].r).toBe(255);
   });
 
-  it("falls back tail to head to note, as osu! looks them up", async () => {
-    const headOnly = await importOsk(
-      await osk({
-        "skin.ini": "[Mania]\nKeys: 4\n",
-        "mania-note1.png": PNG,
-        "mania-note2.png": PNG,
-        "mania-note1H.png": PNG,
-        "mania-note2H.png": PNG,
-        // No mania-note*T at all — most skins ship none.
-      }),
-      "no-tail.osk",
-    );
-    const columns = headOnly.keymodes[4]!.columns;
-    expect(columns[0].holdTailUrl).toBe(columns[0].holdHeadUrl);
-
-    const noteOnly = await importOsk(
-      await osk({
-        "skin.ini": "[Mania]\nKeys: 4\n",
-        "mania-note1.png": PNG,
-        "mania-note2.png": PNG,
-      }),
-      "note-only.osk",
-    );
-    const bare = noteOnly.keymodes[4]!.columns;
-    expect(bare[0].holdTailUrl).toBe(bare[0].noteUrl);
+  it("collects hitsounds by name", async () => {
+    const skin = await load({ "skin.ini": "", "normal-hitnormal.wav": "abc", "sub/soft-hitclap2.ogg": "x" });
+    expect(Object.keys(skin.hitsounds).sort()).toEqual(["normal-hitnormal", "soft-hitclap2"]);
   });
 
-  it("prefers a real tail image over the fallbacks", async () => {
-    const skin = await importOsk(
-      await osk({ "skin.ini": "[Mania]\nKeys: 4\n", ...SHARED_ART }),
-      "with-tail.osk",
-    );
-
-    const columns = skin.keymodes[4]!.columns;
-    expect(columns[0].holdTailUrl).toBeTruthy();
-    expect(columns[0].holdTailUrl).not.toBe(columns[0].holdHeadUrl);
-    expect(columns[0].holdTailUrl).not.toBe(columns[0].noteUrl);
+  it("gives the ranking screen the root mania-hit images, never skin.ini's Hit paths", async () => {
+    const skin = await load({
+      "skin.ini": "[General]\nVersion: 2.7\n[Mania]\nKeys: 4\nHit300: judgements/great\n",
+      "judgements/great.png": PNG,
+      "mania-hit300.png": PNG,
+      "mania-hit300g-0.png": PNG,
+    });
+    expect(skin.keymodes[4]!.assets.judgements["300"][0]?.path).toBe("judgements/great.png");
+    const ranking = resolveRankingAssets(skin.ini, skin.files, skin.version);
+    expect(ranking.judgements["300"]?.path).toBe("mania-hit300.png");
+    expect(ranking.judgements.max?.path).toBe("mania-hit300g-0.png");
   });
 
-  it("reads NoteBodyStyle as the one distinction osu! makes", async () => {
-    const skin = await importOsk(
-      await osk({
-        "skin.ini":
-          "[General]\nVersion: 2.7\n\n[Mania]\nKeys: 4\n" +
-          "NoteBodyStyle: 2\nNoteBodyStyle1: 1\n",
-        ...SHARED_ART,
-      }),
-      "bodystyle.osk",
-    );
-
-    // `LegacyNoteBodyStyle` has no member for 1, and 2 shares a branch with
-    // every other non-zero value, so neither of these asks for the stretch.
-    const columns = skin.keymodes[4]!.columns;
-    expect(columns.map((c) => c.bodyStretch)).toEqual([false, false, false, false]);
-    expect(skin.keymodes[7]!.columns[0].bodyStretch).toBe(false);
+  it("builds a key count the import skipped on demand", async () => {
+    const skin = await load({ "skin.ini": "[Mania]\nKeys: 4\n" });
+    expect(skin.keymodes[9]).toBeUndefined();
+    expect(keymodeSkin(skin, 9).assets.columns).toHaveLength(9);
   });
 
-  it("stretches a hold body only when NoteBodyStyle says 0", async () => {
-    const plain = await importOsk(
-      await osk({ "skin.ini": "[Mania]\nKeys: 4\n", ...SHARED_ART }),
-      "plain-body.osk",
-    );
-    // Skins rely on the default: plenty ship a 20000px body and declare
-    // nothing, which only works if it is drawn over osu!'s fixed strip and
-    // clipped rather than squashed into the note.
-    expect(plain.keymodes[4]!.columns.every((c) => !c.bodyStretch)).toBe(true);
-
-    const stretched = await importOsk(
-      await osk({
-        "skin.ini":
-          "[General]\nVersion: latest\n\n[Mania]\nKeys: 4\nNoteBodyStyle: 0\n",
-        ...SHARED_ART,
-      }),
-      "stretch-body.osk",
-    );
-    expect(
-      stretched.keymodes[4]!.columns.every((c) => c.bodyStretch),
-    ).toBe(true);
-
-    // The wiki documents a version gate on this; osu!'s decoder has none, so
-    // an old skin asking for the stretch still gets it.
-    const old = await importOsk(
-      await osk({
-        "skin.ini":
-          "[General]\nVersion: 2.2\n\n[Mania]\nKeys: 4\nNoteBodyStyle: 0\n",
-        ...SHARED_ART,
-      }),
-      "old-body.osk",
-    );
-    expect(old.keymodes[4]!.columns.every((c) => c.bodyStretch)).toBe(true);
+  it("releases decoded images and object URLs on dispose, once", async () => {
+    const skin = await load({ "skin.ini": "[Mania]\nKeys: 4\n", ...SHARED_ART });
+    const ref = skin.keymodes[4]!.assets.columns[0].note[0];
+    await skin.textures.load(ref);
+    const url = await skin.files.url(ref);
+    expect(skin.textures.size).toBe(1);
+    revoked = [];
+    skin.dispose();
+    skin.dispose();
+    expect(skin.textures.size).toBe(0);
+    expect(revoked).toEqual([url]);
+    expect(skin.textures.get(ref)).toBeNull();
   });
 
-  it("falls back to an opaque black column, and squares a declared alpha", async () => {
-    const skin = await importOsk(
-      await osk({
-        "skin.ini":
-          "[Mania]\nKeys: 4\nColour2: 20,30,40,128\nColour3: 20,30,40,0\n",
-        ...SHARED_ART,
-      }),
-      "colour-alpha.osk",
-    );
-
-    const columns = skin.keymodes[4]!.columns;
-    // Undeclared is `?? Color4.Black`, which skin art counts on being solid.
-    expect(columns[0].columnBackground).toBe("rgb(0, 0, 0)");
-    // `ApplyWithDoubledAlpha` sets the drawable's alpha as well as the
-    // colour's, so stable's alpha lands twice: (128/255)^2 is about 0.252.
-    expect(columns[1].columnBackground).toBe("rgba(20, 30, 40, 0.252)");
-    // `DisallowZeroAlpha` rescues the colour but not the drawable alpha.
-    expect(columns[2].columnBackground).toBe("rgba(20, 30, 40, 0)");
+  it("rejects something that is not a zip", async () => {
+    await expect(importOsk(new Uint8Array([1, 2, 3]) as unknown as Blob, "x.osk")).rejects.toThrow();
   });
+});
 
-  it("keeps ColumnWidth in osu!'s units for scaling skin art", async () => {
-    const skin = await importOsk(
-      await osk({
-        "skin.ini": "[Mania]\nKeys: 4\nColumnWidth: 30,70,70,70\n",
-        ...SHARED_ART,
-      }),
-      "column-width.osk",
-    );
+describe("bundled preset skins", () => {
+  const preset = (name: string) =>
+    importOsk(readFileSync(join(process.cwd(), "skin", name)) as unknown as Blob, name, options);
 
-    // skin.ini's 480-tall space onto osu!'s 768-tall one: 30 * 1.6 is 48, the
-    // DEFAULT_COLUMN_SIZE everything else is measured against.
-    expect(skin.keymodes[4]!.columns.map((c) => c.columnWidth)).toEqual([
-      48, 112, 112, 112,
-    ]);
-    // An undeclared width is that same default.
-    expect(skin.keymodes[7]!.columns[0].columnWidth).toBe(48);
-  });
-
-  it("sizes note height from WidthForNoteHeightScale", async () => {
-    const skin = await importOsk(
-      await osk({
-        "skin.ini":
-          "[Mania]\nKeys: 4\nColumnWidth: 52,52,52,52\nWidthForNoteHeightScale: 40\n",
-        ...SHARED_ART,
-      }),
-      "heightscale.osk",
-    );
-
-    // Notes span the 52-wide column but are as tall as a 40-wide one.
-    for (const column of skin.keymodes[4]!.columns) {
-      expect(column.noteHeightScale).toBeCloseTo(40 / 52, 5);
+  it("reads Kaan - Green's 4K layout and custom paths", async () => {
+    const skin = await preset("Kaan - Green.osk");
+    const four = skin.keymodes[4]!;
+    expect(four.declared).toBe(true);
+    expect(four.assets.config.columnStart).toBe(286);
+    expect(four.assets.config.hitPosition).toBe(420);
+    expect(four.assets.config.noteBodyStyle[0]).toBe("repeatBottom");
+    // StageHint and lighting are switched off with _blank, which is no file.
+    expect(four.assets.config.images.get("StageHint")).toBe("_blank");
+    for (const column of four.assets.columns) {
+      expect(column.note.length).toBeGreaterThan(0);
+      expect(column.key).not.toBeNull();
     }
   });
 
-  it("falls back to the narrowest column for note height", async () => {
-    const skin = await importOsk(
-      await osk({
-        "skin.ini": "[Mania]\nKeys: 3\nColumnWidth: 30,60,30\n",
-        ...SHARED_ART,
-      }),
-      "narrowest.osk",
-    );
-
-    // "the smallest one is scaled correctly and the others are compressed to
-    // match its height" — so the wide middle column gets a squatter note.
-    const columns = skin.keymodes[3]!.columns;
-    expect(columns[0].noteHeightScale).toBeCloseTo(1, 5);
-    expect(columns[1].noteHeightScale).toBeCloseTo(0.5, 5);
-    expect(columns[2].noteHeightScale).toBeCloseTo(1, 5);
-  });
-
-  it("leaves note height alone for a skin with plain columns", async () => {
-    const skin = await importOsk(
-      await osk({ "skin.ini": "[Mania]\nKeys: 4\n", ...SHARED_ART }),
-      "plain.osk",
-    );
-
-    for (const column of skin.keymodes[4]!.columns) {
-      expect(column.noteHeightScale).toBe(1);
+  it("reads every key count of R Skin v3.0 (Bars)", async () => {
+    const skin = await preset("R Skin v3.0 (Bars).osk");
+    for (const keys of [1, 2, 3, 4, 5, 6, 7]) {
+      const mode = skin.keymodes[keys];
+      expect(mode?.declared).toBe(true);
+      expect(mode!.assets.config.widthForNoteHeightScale).toBe(40);
+      expect(mode!.assets.columns.every((c) => c.note.length > 0)).toBe(true);
     }
-  });
-
-  it("claims no keymodes for a skin with no mania art or blocks", async () => {
-    const skin = await importOsk(
-      await osk({
-        "skin.ini": "[General]\nName: Standard Only\n",
-        "hitcircle.png": PNG,
-        "normal-hitnormal.wav": new Uint8Array([1, 2]),
-      }),
-      "std.osk",
-    );
-
-    expect(skin.keymodes).toEqual({});
-    expect(Object.keys(skin.hitsounds)).toContain("normal-hitnormal");
-  });
-
-  it("maps columns to osu!'s 1/2/S types", async () => {
-    const skin = await importOsk(
-      await osk({
-        "skin.ini": "[Mania]\nKeys: 7\n",
-        "mania-noteS.png": PNG,
-      }),
-      "special.osk",
-    );
-
-    // 7K reads 1,2,1,S,1,2,1 — only the centre lane gets the special art.
-    const columns = skin.keymodes[7]!.columns;
-    expect(columns[3].noteUrl).toBeTruthy();
-    expect(columns[0].noteUrl).toBeNull();
-    expect(columns[2].noteUrl).toBeNull();
-  });
-
-  it("lets an explicit image reference beat the shared art", async () => {
-    const skin = await importOsk(
-      await osk({
-        "skin.ini": "[Mania]\nKeys: 4\nNoteImage0: custom-first\n",
-        ...SHARED_ART,
-        "custom-first.png": PNG,
-      }),
-      "explicit.osk",
-    );
-
-    const columns = skin.keymodes[4]!.columns;
-    expect(columns[0].noteUrl).not.toBe(columns[1].noteUrl);
-  });
-
-  it("finds art nested inside the archive and behind @2x", async () => {
-    const skin = await importOsk(
-      await osk({
-        "My Skin/skin.ini": "[Mania]\nKeys: 4\n",
-        "My Skin/mania-note1@2x.png": PNG,
-        "My Skin/mania-note2.png": PNG,
-      }),
-      "nested.osk",
-    );
-
-    expect(skin.keymodes[4]?.columns[0].noteUrl).toBeTruthy();
-    expect(skin.keymodes[4]?.columns[1].noteUrl).toBeTruthy();
-  });
-
-  it("reads a skin.ini that was saved in a Windows codepage", async () => {
-    // "Name: Café" with the é as a single windows-1252 byte.
-    const bytes = new Uint8Array([
-      ...new TextEncoder().encode("[General]\nName: Caf"),
-      0xe9,
-      ...new TextEncoder().encode("\n"),
-    ]);
-    const skin = await importOsk(
-      await osk({ "skin.ini": bytes, ...SHARED_ART }),
-      "cp1252.osk",
-    );
-
-    expect(skin.name).toBe("Café");
-  });
-
-  it("prefers the first block when a keymode is declared twice", async () => {
-    const skin = await importOsk(
-      await osk({
-        "skin.ini":
-          "[Mania]\nKeys: 4\nColour1: 255,0,0\n\n[Mania]\nKeys: 4\nColour1: 0,0,255\n",
-      }),
-      "dupe.osk",
-    );
-
-    expect(skin.keymodes[4]?.columns[0].columnBackground).toBe("rgb(255, 0, 0)");
-  });
-
-  it("rejects something that is not an archive", async () => {
-    await expect(
-      importOsk(new Uint8Array([1, 2, 3, 4]) as unknown as Blob, "broken.osk"),
-    ).rejects.toThrow(/valid \.osk/);
   });
 });

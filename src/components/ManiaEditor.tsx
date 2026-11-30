@@ -19,7 +19,6 @@ import {
   HITSOUND_CLAP,
   SAMPLE_SET_NAMES,
   type ManiaNote,
-  type ManiaStagePiece,
 } from "../types";
 import {
   activeTimingAt,
@@ -99,13 +98,9 @@ import { parallaxScale } from "../lib/interfaceFeel";
 import { PatternImageModal } from "./menus/PatternImageModal";
 import type { renderPatternCard } from "../lib/shareCard";
 import {
-  columnUnits,
   drawCover,
   drawHitsoundLetters,
-  drawHoldBody,
-  drawReceptor,
   drawReceptorGlow,
-  drawSprite,
   drawTailHandle,
   drawTailTimeLabel,
   hitsoundOf,
@@ -113,18 +108,20 @@ import {
   laneFlashStrength,
   normalizeRect,
   NOTE_HEIGHT,
-  opaqueBounds,
   rectIntersects,
   roundRect,
-  skinUnit,
-  usableStagePiece,
 } from "./editor/canvasDraw";
-import type {
-  CanvasRect,
-  ColumnRender,
-  StagePieceRender,
-  StageRender,
-} from "./editor/canvasDraw";
+import type { CanvasRect } from "./editor/canvasDraw";
+import { ManiaSkinRenderer } from "../lib/skin/maniaRenderer";
+import { ManiaSkinHud } from "../lib/skin/maniaHud";
+import {
+  columnAt,
+  laneStageLayout,
+  nearestColumn,
+  osuScrollPxPerMs,
+  osuStageLayout,
+  type ManiaStageLayout,
+} from "../lib/skin/layout";
 import { ClipThumb } from "./editor/ClipPreview";
 import {
   drawPlayfieldBounds,
@@ -261,8 +258,11 @@ export function ManiaEditor(props: ManiaEditorProps) {
   const parallaxRef = useRef({ x: 0, y: 0, tx: 0, ty: 0 });
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const videoSeekTargetRef = useRef<number | null>(null);
-  const skinColsRef = useRef<ColumnRender[]>([]);
-  const skinStageRef = useRef<StageRender | null>(null);
+  // The skin's stage, notes and HUD, drawn by lib/skin. Null without a skin.
+  const skinRendererRef = useRef<ManiaSkinRenderer | null>(null);
+  const skinHudRef = useRef<ManiaSkinHud | null>(null);
+  /** How many of the run's judgements have already lit their column. */
+  const lightingSeenRef = useRef(0);
   const shiftActiveRef = useRef(false);
   const selectedNoteIdsRef = useRef<Set<string>>(new Set());
   const propsRef = useRef(props);
@@ -922,57 +922,22 @@ export function ManiaEditor(props: ManiaEditorProps) {
 
   useEffect(() => {
     const skin = props.skin;
-    if (!skin) {
-      skinColsRef.current = [];
-      skinStageRef.current = null;
+    if (!skin || skin.textures.isDisposed) {
+      skinRendererRef.current = null;
+      skinHudRef.current = null;
+      markDirty();
       return;
     }
-    const stage: StageRender = { left: null, right: null, bottom: null, hint: null };
-    skinStageRef.current = stage;
-    const cols: ColumnRender[] = skin.columns.map((c) => ({
-      background: c.columnBackground,
-      bodyStretch: c.bodyStretch,
-      columnWidth: c.columnWidth,
-      noteHeightScale: c.noteHeightScale,
-      note: null,
-      head: null,
-      body: null,
-      tail: null,
-      key: null,
-      keyDown: null,
-    }));
-    skinColsRef.current = cols;
-
+    const renderer = new ManiaSkinRenderer(skin.assets, skin.textures);
+    skinRendererRef.current = renderer;
+    skinHudRef.current = new ManiaSkinHud(skin.assets, skin.textures);
+    lightingSeenRef.current = 0;
     let cancelled = false;
-    const load = (url: string | null, assign: (img: HTMLImageElement) => void) => {
-      if (!url) return;
-      const img = new Image();
-      img.src = url;
-      img.onload = () => {
-        if (cancelled) return;
-        assign(img);
-        markDirty();
-      };
-    };
-    skin.columns.forEach((c, i) => {
-      load(c.noteUrl, (img) => (cols[i].note = img));
-      load(c.holdHeadUrl, (img) => (cols[i].head = img));
-      load(c.holdBodyUrl, (img) => (cols[i].body = img));
-      load(c.holdTailUrl, (img) => (cols[i].tail = img));
-      load(c.keyUrl, (img) => (cols[i].key = img));
-      load(c.keyDownUrl, (img) => (cols[i].keyDown = img));
+    // Images decode in the background; the stage draws as they arrive.
+    void renderer.ready.then(() => {
+      if (!cancelled) markDirty();
     });
-    const loadPiece = (
-      piece: ManiaStagePiece | null,
-      assign: (rendered: StagePieceRender) => void,
-    ) => {
-      if (!piece) return;
-      load(piece.url, (img) => assign({ img, scale: piece.scale }));
-    };
-    loadPiece(skin.stage.left, (p) => (stage.left = p));
-    loadPiece(skin.stage.right, (p) => (stage.right = p));
-    loadPiece(skin.stage.bottom, (p) => (stage.bottom = p));
-    loadPiece(skin.stage.hint, (p) => (stage.hint = p));
+    markDirty();
     return () => {
       cancelled = true;
     };
@@ -1062,26 +1027,67 @@ export function ManiaEditor(props: ManiaEditorProps) {
     return true;
   }, [svMap]);
 
+  /** The skin renderer, when there is one for this key count. */
+  const skinFor = useCallback((): ManiaSkinRenderer | null => {
+    const renderer = skinRendererRef.current;
+    return renderer && renderer.assets.columns.length === propsRef.current.keyCount
+      ? renderer
+      : null;
+  }, []);
+
+  // A run in osu! skin layout places the stage as osu!stable does (see
+  // lib/skin/layout); the layout only changes with the canvas size, so it is
+  // kept until then.
+  const osuStageCacheRef = useRef<{ key: string; renderer: ManiaSkinRenderer; layout: ManiaStageLayout } | null>(null);
+  const osuStage = useCallback((): ManiaStageLayout | null => {
+    const p = propsRef.current;
+    if (!p.playtestMode || !p.osuLayout) return null;
+    const renderer = skinFor();
+    if (!renderer) return null;
+    const { width, height } = sizeRef.current;
+    const up = p.upscroll === true;
+    const scale = p.osuScale ?? 1;
+    const hitOffset = p.hitPosition ?? 0;
+    const key = `${width}|${height}|${up}|${scale}|${hitOffset}`;
+    const cached = osuStageCacheRef.current;
+    if (cached && cached.key === key && cached.renderer === renderer) return cached.layout;
+    const layout = osuStageLayout(renderer.config, width, height, up, { scale, hitOffset });
+    osuStageCacheRef.current = { key, renderer, layout };
+    return layout;
+  }, [skinFor]);
+
   // osu! puts the judgement line at HitPosition 402 of its 480-unit stage, a
   // sixth of the way up. The editor's fixed 96px matches that in a full-height
   // pane but sits a third of the way up a short one, so a small pane follows
-  // the ratio instead and a skin's receptors land where they belong.
-  const hitLineInset = useCallback(
-    () => Math.min(PLAYHEAD_FROM_BOTTOM, sizeRef.current.height * 0.16),
-    [],
-  );
+  // the ratio instead and a skin's receptors land where they belong. In osu!
+  // layout the skin's own HitPosition decides.
+  const hitLineInset = useCallback(() => {
+    const stage = osuStage();
+    if (stage) return stage.upsideDown ? stage.hitY : sizeRef.current.height - stage.hitY;
+    return Math.min(PLAYHEAD_FROM_BOTTOM, sizeRef.current.height * 0.16);
+  }, [osuStage]);
 
   const ppms = useCallback(() => {
     const scrollSpeed = smoothScrollSpeedRef.current;
+    if (propsRef.current.playtestMode) {
+      // A run scrolls as osu! does: the same speed setting gives the same
+      // note speed for the same screen height, wherever the line sits.
+      const stage = osuStage();
+      const screen = stage ? stage.bottom - stage.top : sizeRef.current.height;
+      return osuScrollPxPerMs(Math.max(1, screen), scrollSpeed);
+    }
     const visibleHeight = Math.max(1, sizeRef.current.height - hitLineInset());
     return (visibleHeight * scrollSpeed) / MANIA_MAX_TIME_RANGE;
-  }, [hitLineInset]);
+  }, [hitLineInset, osuStage]);
 
   const playheadY = useCallback(() => {
     const p = propsRef.current;
-    const fromEdge = hitLineInset() + (p.hitPosition ?? 0);
+    // The skin's HitPosition is the line in osu! layout; Cascade's own offset
+    // would move it away from the skin's receptors.
+    const offset = osuStage() ? 0 : (p.hitPosition ?? 0);
+    const fromEdge = hitLineInset() + offset;
     return p.upscroll ? fromEdge : sizeRef.current.height - fromEdge;
-  }, [hitLineInset]);
+  }, [hitLineInset, osuStage]);
 
   const scrollDir = useCallback(() => (propsRef.current.upscroll ? -1 : 1), []);
 
@@ -1128,6 +1134,15 @@ export function ManiaEditor(props: ManiaEditorProps) {
   );
 
   const laneGeometry = useCallback(() => {
+    const stage = osuStage();
+    if (stage) {
+      const playfieldWidth = stage.right - stage.left;
+      return {
+        laneWidth: playfieldWidth / Math.max(1, stage.keys),
+        playfieldWidth,
+        originX: stage.left,
+      };
+    }
     const { width } = sizeRef.current;
     const keys = propsRef.current.keyCount;
     const scale = smoothScaleRef.current || 1;
@@ -1139,16 +1154,55 @@ export function ManiaEditor(props: ManiaEditorProps) {
     const playfieldWidth = laneWidth * keys;
     const originX = Math.floor((width - playfieldWidth) / 2);
     return { laneWidth, playfieldWidth, originX };
-  }, []);
+  }, [osuStage]);
+
+  /**
+   * The skin's stage for this frame: osu!'s layout during a run in osu!
+   * layout, otherwise fitted to the editor's lanes. Null without a skin.
+   */
+  const laneStageCacheRef = useRef<{ key: string; renderer: ManiaSkinRenderer; layout: ManiaStageLayout } | null>(null);
+  const skinStage = useCallback((): ManiaStageLayout | null => {
+    const renderer = skinFor();
+    if (!renderer) return null;
+    const osu = osuStage();
+    if (osu) return osu;
+    const { laneWidth, originX } = laneGeometry();
+    const hitY = playheadY();
+    const { width, height } = sizeRef.current;
+    const up = propsRef.current.upscroll === true;
+    const key = `${laneWidth}|${originX}|${hitY}|${width}|${height}|${up}`;
+    const cached = laneStageCacheRef.current;
+    if (cached && cached.key === key && cached.renderer === renderer) return cached.layout;
+    // The lanes are centred on the canvas; pinning the side art to its middle
+    // (not the lanes', which round to whole pixels) keeps it still while zooming.
+    const layout = laneStageLayout(renderer.config, {
+      originX,
+      laneWidth,
+      hitY,
+      height,
+      upsideDown: up,
+      centreX: width / 2,
+    });
+    laneStageCacheRef.current = { key, renderer, layout };
+    return layout;
+  }, [laneGeometry, osuStage, playheadY, skinFor]);
 
   const columnAtX = useCallback(
     (x: number) => {
+      const stage = osuStage();
+      if (stage) {
+        // Gaps between spaced columns belong to the nearer column; past the
+        // stage's edges nothing does.
+        if (x < stage.left || x >= stage.right) return -1;
+        const hit = columnAt(stage, x);
+        return hit >= 0 ? hit : nearestColumn(stage, x);
+      }
       const { laneWidth, originX } = laneGeometry();
       const col = Math.floor((x - originX) / laneWidth);
       if (col < 0 || col >= propsRef.current.keyCount) return -1;
       return col;
     },
-    [laneGeometry],
+    [laneGeometry, osuStage],
   );
 
   const laneColourScheme = props.laneColourScheme ?? "default";
@@ -1163,16 +1217,25 @@ export function ManiaEditor(props: ManiaEditorProps) {
   const noteColor = laneColor;
 
   /**
-   * How far a long note's tail art reaches past its end. A skin's tail sprite
-   * is drawn back over the body, so it adds nothing, whatever its size: a
-   * transparent 1×1 tail would otherwise become an invisible lane-sized box
-   * past the end. Only the editor's own cap, drawn when the skin has no body
-   * or tail art, sits beyond the end.
+   * The skin drawing notes right now: none while snap colours paint the
+   * editor's own notes instead.
    */
-  const tailReach = useCallback((cr: ColumnRender | undefined) => {
-    if (cr?.tail || cr?.body) return 0;
+  const noteSkin = useCallback((): ManiaSkinRenderer | null => {
+    const p = propsRef.current;
+    if (p.snapColours && !p.playtestMode) return null;
+    return skinFor();
+  }, [skinFor]);
+
+  /**
+   * How far past its end a long note's end handle reaches. A skin's tail art
+   * does not count here, whatever its size: a transparent tail would
+   * otherwise make an invisible grab zone past the end. Only the editor's own
+   * cap, drawn when the skin has no hold art, sits beyond the end.
+   */
+  const tailReach = useCallback((column: number) => {
+    if (noteSkin()?.hasHoldArt(column)) return 0;
     return NOTE_HEIGHT * (propsRef.current.noteHeightScale || 1);
-  }, []);
+  }, [noteSkin]);
 
   const noteBounds = useCallback(
     (
@@ -1183,20 +1246,25 @@ export function ManiaEditor(props: ManiaEditorProps) {
       const { keyCount } = propsRef.current;
       if (note.column < 0 || note.column >= keyCount) return null;
       const x = originX + note.column * laneWidth;
-      const cr = skinColsRef.current[note.column];
       const defaultNoteHeight =
         NOTE_HEIGHT * (propsRef.current.noteHeightScale || 1);
-      const spriteHeight = (img: HTMLImageElement | null | undefined) =>
-        img && img.width > 0
-          ? (laneWidth - 6) * (img.height / img.width) * (cr?.noteHeightScale ?? 1)
-          : defaultNoteHeight;
+      const skin = noteSkin();
+      const stage = skin ? skinStage() : null;
+      const skinHeight = (part: "note" | "head" | "tail") => {
+        if (!skin || !stage) return 0;
+        const art = part === "note" ? skin.hasNoteArt(note.column) : skin.hasHoldArt(note.column);
+        return art ? skin.partHeight(stage, note.column, part) : 0;
+      };
 
       const up = propsRef.current.upscroll === true;
       if (note.endTime !== undefined && note.endTime > note.startTime) {
         const yStart = timeToY(note.startTime);
         const yEnd = timeToY(note.endTime);
-        const headH = spriteHeight(cr?.head ?? cr?.note);
-        const tailH = tailReach(cr);
+        const headH = skinHeight("head") || defaultNoteHeight;
+        // A skin's tail sits past the hold's end, so the note reaches that far.
+        const tailH = skin?.hasHoldArt(note.column)
+          ? skinHeight("tail")
+          : tailReach(note.column);
         const top = up
           ? Math.min(yStart, yEnd)
           : Math.min(yStart - headH, yEnd - tailH, yEnd);
@@ -1212,7 +1280,7 @@ export function ManiaEditor(props: ManiaEditorProps) {
       }
 
       const y = timeToY(note.startTime);
-      const h = spriteHeight(cr?.note);
+      const h = skinHeight("note") || defaultNoteHeight;
       return {
         x: x + 3,
         y: up ? y : y - h,
@@ -1220,7 +1288,7 @@ export function ManiaEditor(props: ManiaEditorProps) {
         h,
       };
     },
-    [timeToY, tailReach],
+    [timeToY, tailReach, noteSkin, skinStage],
   );
 
   const sortedNotes = useMemo(() => notesByTime(props.notes), [props.notes]);
@@ -1274,6 +1342,10 @@ export function ManiaEditor(props: ManiaEditorProps) {
     const { laneWidth, playfieldWidth, originX } = laneGeometry();
     const phY = playheadY();
     const up = propsRef.current.upscroll === true;
+    const skin = skinFor();
+    const stage = skin ? skinStage() : null;
+    const osuOn = !!(stage && osuStage());
+    const nowMs = performance.now();
     const boundsRef = propsRef.current.playfieldBoundsRef;
     if (boundsRef) {
       boundsRef.current = { left: originX, width: playfieldWidth, hitY: phY, height };
@@ -1385,53 +1457,17 @@ export function ManiaEditor(props: ManiaEditorProps) {
       ctx.globalAlpha = 1;
     }
 
-    ctx.fillStyle = "rgba(0,0,0,0.45)";
-    ctx.fillRect(originX, 0, playfieldWidth, height);
-
-    // osu! paints each column with a solid box of the skin's `ColourN`,
-    // defaulting to opaque black, and skins draw against that. Tinting it
-    // instead left every piece of art with opaque black padding — which hold
-    // bodies almost always have — reading as a black box over the background.
-    const skinCols = skinColsRef.current;
-    if (skinCols.length) {
-      for (let c = 0; c < keyCount; c++) {
-        const colour = skinCols[c]?.background;
-        if (!colour) continue;
-        ctx.fillStyle = colour;
-        ctx.fillRect(originX + c * laneWidth, 0, laneWidth, height);
-      }
+    // The editor dims its lanes so notes read against any background; in
+    // osu! layout only what the skin draws is there.
+    if (!osuOn) {
+      ctx.fillStyle = "rgba(0,0,0,0.45)";
+      ctx.fillRect(originX, 0, playfieldWidth, height);
     }
 
-    // The skin's stage frame, behind everything on the playfield. The side
-    // rails run the full height and the hint sits on the judgement line; the
-    // bottom piece covers the notes instead, so it is drawn after them.
-    const stageArt = skinStageRef.current;
-    if (stageArt) {
-      const phYNow = playheadY();
-      const left = usableStagePiece(stageArt.left);
-      const right = usableStagePiece(stageArt.right);
-      const hint = usableStagePiece(stageArt.hint);
-      // osu! stretches only the rails' height — `Scale = (1, DrawHeight /
-      // Height)` — and leaves their width at their own pixels, so they are
-      // measured in the units `ColumnWidth` is, not in lanes. Some are wide:
-      // a 533-unit side panel against a 108-unit column is five lanes of
-      // decoration, which is how that skin looks in osu!.
-      const unit = skinUnit(laneWidth, skinCols[0]);
-      const railWidth = (piece: StagePieceRender) =>
-        Math.max(2, piece.img.width * piece.scale * unit);
-      if (left) {
-        const w = railWidth(left);
-        ctx.drawImage(left.img, originX - w, 0, w, height);
-      }
-      if (right) {
-        const w = railWidth(right);
-        ctx.drawImage(right.img, originX + playfieldWidth, 0, w, height);
-      }
-      if (hint) {
-        const h = playfieldWidth * (hint.img.height / hint.img.width);
-        ctx.drawImage(hint.img, originX, phYNow - h / 2, playfieldWidth, h);
-      }
-    }
+    // The skin's stage: frame, column backgrounds (ColourN, which osu!
+    // defaults to opaque black and skin art is drawn against), column lines
+    // and the hit target.
+    if (skin && stage) skin.drawStageBackground(ctx, stage, { sides: propsRef.current.skinStageArt !== false });
 
     // Lane dividers help place notes; a playtest plays without them.
     if (!propsRef.current.playtestMode) {
@@ -1559,6 +1595,25 @@ export function ManiaEditor(props: ManiaEditorProps) {
       });
     }
 
+    // Bar lines, as a skin draws them during a run (BarlineHeight, ColourBarline).
+    const barlines = propsRef.current.barlines;
+    if (skin && stage && propsRef.current.playtestMode && barlines?.length) {
+      const edgeA = yToTime(-16);
+      const edgeB = yToTime(height + 16);
+      const lo = Math.min(edgeA, edgeB);
+      const hi = Math.max(edgeA, edgeB);
+      let a = 0;
+      let b = barlines.length;
+      while (a < b) {
+        const mid = (a + b) >> 1;
+        if (barlines[mid] < lo) a = mid + 1;
+        else b = mid;
+      }
+      for (let i = a; i < barlines.length && barlines[i] <= hi; i++) {
+        skin.drawBarline(ctx, stage, timeToY(barlines[i]));
+      }
+    }
+
     if (receptorsOnRef.current) {
       const glowOn = propsRef.current.hitLight !== false;
       const currentTime = liveCurrentTime();
@@ -1592,33 +1647,24 @@ export function ManiaEditor(props: ManiaEditorProps) {
           if (inten > intensities[c]) intensities[c] = inten;
         }
       }
-      for (let c = 0; c < keyCount; c++) {
-        const cr = skinCols[c];
-        const intensity = intensities[c];
-        const x = originX + c * laneWidth;
-        const sprite = intensity > 0 ? cr?.keyDown ?? cr?.key : cr?.key;
-        if (sprite) {
-          // Pass the note's opaque display box so a note-shaped receptor can be
-          // fitted to (and centred on) the note instead of stretching (see
-          // drawReceptor).
-          const noteImg = cr?.note ?? cr?.head ?? null;
-          let noteBox: { w: number; h: number } | null = null;
-          if (noteImg && noteImg.width > 0) {
-            const nb = opaqueBounds(noteImg);
-            const ns = (laneWidth - 6) / noteImg.width;
-            const nhs = cr?.noteHeightScale ?? 1;
-            noteBox = {
-              w: (nb.right - nb.left) * ns,
-              h: (nb.bottom - nb.top) * ns * nhs,
-            };
-          }
-          drawReceptor(ctx, sprite, x, phY, laneWidth, up, noteBox);
-          if (intensity > 0 && glowOn) {
-            drawReceptorGlow(ctx, x, phY, laneWidth, height, noteColor(c), intensity, up);
-          }
-        } else if (intensity > 0 && glowOn) {
-          drawReceptorGlow(ctx, x, phY, laneWidth, height, noteColor(c), intensity, up);
+      const glow = (c: number) => {
+        const column = stage?.columns[c];
+        const x = column ? column.x : originX + c * laneWidth;
+        const w = column ? column.width : laneWidth;
+        drawReceptorGlow(ctx, x, phY, w, height, noteColor(c), intensities[c], up);
+      };
+      if (skin && stage) {
+        skin.updatePressed(nowMs, (c) => intensities[c] > 0);
+        // The skin's stage light, under the notes. A skin without one gets
+        // the editor's glow if it is switched on; one with an empty image has
+        // chosen to show nothing.
+        if (skin.hasStageLight()) skin.drawStageLights(ctx, stage, nowMs);
+        else if (glowOn) {
+          for (let c = 0; c < keyCount; c++) if (intensities[c] > 0) glow(c);
         }
+        if (skin.config.keysUnderNotes) skin.drawKeys(ctx, stage, nowMs);
+      } else if (glowOn) {
+        for (let c = 0; c < keyCount; c++) if (intensities[c] > 0) glow(c);
       }
     }
 
@@ -1634,6 +1680,8 @@ export function ManiaEditor(props: ManiaEditorProps) {
     const laneSwapPending = laneSwapRef.current;
     const laneSwapStuck = laneSwapStuckRef.current;
     const tailHandles: { x: number; yEnd: number; grabbed: boolean }[] = [];
+    // Columns holding a long note this frame, for the skin's hold lighting.
+    const holdingColumns = new Array<boolean>(keyCount).fill(false);
     // Derive the cull margin through yToTime so it stays 256px wide even when
     // SV compresses or stretches time near the screen edges.
     const cullEdgeA = yToTime(-256);
@@ -1672,6 +1720,10 @@ export function ManiaEditor(props: ManiaEditorProps) {
         if (vanishTime > goneAt) return;
       }
       let alpha = 1;
+      // Snap colours draw plain notes, since a skin's sprites carry their own.
+      const bySnap = snapColours && !playtest;
+      const noteArt = bySnap || !stage ? null : skin;
+      const dropped = playtest && isLN && !!propsRef.current.droppedIdsRef?.current.has(note.id);
       if (playtest && !held) {
         // A long note can be grabbed again until its tail's window, so it
         // only fades from there.
@@ -1681,16 +1733,14 @@ export function ManiaEditor(props: ManiaEditorProps) {
           alpha = 1 - sinceMiss / NOTE_FALLTHROUGH_FADE_MS;
           if (alpha <= 0) return;
         }
-        // Dropped holds grey out as they pass, as in osu!mania.
-        if (isLN && propsRef.current.droppedIdsRef?.current.has(note.id)) {
+        // Dropped holds grey out as they pass, as in osu!mania. A skin's art
+        // turns dark grey the way osu! tints it; the editor's own fades.
+        if (dropped && !noteArt?.hasHoldArt(note.column)) {
           alpha *= 0.45;
         }
       }
       ctx.globalAlpha = alpha;
       const x = originX + note.column * laneWidth;
-      // Snap colours draw plain notes, since a skin's sprites carry their own.
-      const bySnap = snapColours && !playtest;
-      const cr = bySnap ? undefined : skinCols[note.column];
       const noteInKiai = !bySnap && kiaiAt(note.startTime, timingPoints);
       const color = bySnap
         ? noteSnapColour(noteSnapDivisor(note.startTime, timingPoints))
@@ -1765,51 +1815,25 @@ export function ManiaEditor(props: ManiaEditorProps) {
             ? Math.max(yStart, phY)
             : Math.min(yStart, phY)
           : yStart;
-        const headSprite = cr?.head ?? cr?.note ?? null;
-        const headH =
-          headSprite && headSprite.width > 0
-            ? (laneWidth - 6) * (headSprite.height / headSprite.width) * (cr?.noteHeightScale ?? 1)
-            : defaultNoteHeight;
-        const top = up ? headY + headH / 2 : Math.min(yEnd, headY);
-        const bottom = up ? Math.max(yEnd, headY) : headY - headH / 2;
-        if (bottom > top) {
-          if (cr?.body) {
-            const span = Math.max(bottom - top, 1);
-            ctx.save();
-            // osu! pins the top of the body texture to the tail and grows it
-            // towards the head, mirroring the whole thing when the scroll
-            // direction flips.
-            if (up) {
-              ctx.translate(0, top + bottom);
-              ctx.scale(1, -1);
-            }
-            drawHoldBody(ctx, cr.body, cr.bodyStretch, x, top, laneWidth, span, columnUnits(cr));
-            ctx.restore();
-          } else {
-            const kiaiDefault = noteInKiai;
+        if (noteArt && stage && noteArt.hasHoldArt(note.column)) {
+          if (held) holdingColumns[note.column] = true;
+          noteArt.drawHold(
+            ctx,
+            stage,
+            { column: note.column, headY, tailY: yEnd, holding: held, dimmed: dropped },
+            nowMs,
+          );
+        } else {
+          const headH = defaultNoteHeight;
+          const top = up ? headY + headH / 2 : Math.min(yEnd, headY);
+          const bottom = up ? Math.max(yEnd, headY) : headY - headH / 2;
+          if (bottom > top) {
             const bodyW = (laneWidth - 8) * (propsRef.current.longNoteBodyScale || 1);
-            ctx.fillStyle = kiaiDefault
+            ctx.fillStyle = noteInKiai
               ? "rgba(91,192,255,0.68)"
               : "rgba(154,160,173,0.68)";
-            roundRect(
-              ctx,
-              x + laneWidth / 2 - bodyW / 2,
-              top,
-              bodyW,
-              bottom - top,
-              5,
-            );
+            roundRect(ctx, x + laneWidth / 2 - bodyW / 2, top, bodyW, bottom - top, 5);
             ctx.fill();
-          }
-          // The tail caps the far end of the body, so it is drawn for every
-          // body — image or default. It used to live inside the default-body
-          // branch, which left every skin that ships mania-noteNL without one.
-          if (cr?.tail) {
-            // osu! inverts the scroll direction for the tail: it is the head
-            // mirrored, anchored at the end of the hold rather than growing
-            // back towards it.
-            drawSprite(ctx, cr.tail, x, yEnd, laneWidth, !up, cr.noteHeightScale);
-          } else if (!cr?.body) {
             ctx.fillStyle = bySnap
               ? noteSnapColour(noteSnapDivisor(note.endTime, timingPoints))
               : noteInKiai
@@ -1818,10 +1842,6 @@ export function ManiaEditor(props: ManiaEditorProps) {
             roundRect(ctx, x + 3, up ? yEnd : yEnd - defaultNoteHeight, laneWidth - 6, defaultNoteHeight, 4);
             ctx.fill();
           }
-        }
-        if (headSprite) {
-          drawSprite(ctx, headSprite, x, headY, laneWidth, up, cr?.noteHeightScale ?? 1);
-        } else {
           ctx.fillStyle = color;
           roundRect(ctx, x + 3, up ? headY : headY - defaultNoteHeight, laneWidth - 6, defaultNoteHeight, 4);
           ctx.fill();
@@ -1847,9 +1867,7 @@ export function ManiaEditor(props: ManiaEditorProps) {
         }
       } else {
         const y = timeToY(note.startTime);
-        if (cr?.note) {
-          drawSprite(ctx, cr.note, x, y, laneWidth, up, cr.noteHeightScale);
-        } else {
+        if (!(noteArt && stage && noteArt.drawNote(ctx, stage, note.column, y, nowMs))) {
           ctx.fillStyle = color;
           roundRect(ctx, x + 3, up ? y : y - defaultNoteHeight, laneWidth - 6, defaultNoteHeight, 4);
           ctx.fill();
@@ -1900,33 +1918,66 @@ export function ManiaEditor(props: ManiaEditorProps) {
       );
     }
 
-    // Stage bottom sits over the notes — in osu! that cover is what hides a
-    // note's last stretch of travel, so it has to come after the note pass. It
-    // only appears with receptors on, where notes already stop at the line:
-    // with them off the editor is showing what it has passed, and a skin's
-    // cover would hide exactly that.
-    const stageBottom = receptorsOnRef.current
-      ? usableStagePiece(skinStageRef.current?.bottom)
-      : null;
-    if (stageBottom) {
-      // "This will not be stretched to fit" — osu! draws the bottom piece from
-      // its own pixels, centred on the stage, in the units the columns are
-      // measured in. Sizing it off the pane instead left it out of proportion
-      // with the notes, which follow the lane.
-      const stageScale =
-        skinUnit(laneWidth, skinColsRef.current[0]) * stageBottom.scale;
-      const w = stageBottom.img.width * stageScale;
-      const h = stageBottom.img.height * stageScale;
-      const bx = originX + (playfieldWidth - w) / 2;
-      ctx.save();
-      if (up) {
-        ctx.translate(0, phY * 2);
-        ctx.scale(1, -1);
-        ctx.drawImage(stageBottom.img, bx, phY * 2 - (phY + h), w, h);
-      } else {
-        ctx.drawImage(stageBottom.img, bx, phY, w, h);
+    if (skin && stage) {
+      skin.updateHolding(nowMs, (c) => holdingColumns[c] === true);
+      // Keys cover the notes unless the skin asks otherwise (KeysUnderNotes).
+      if (receptorsOnRef.current && !skin.config.keysUnderNotes) skin.drawKeys(ctx, stage, nowMs);
+      if (playtest) {
+        // Every hit since the last frame lights its column (LightingN): notes
+        // and hold ends, which is when osu! plays it.
+        const store = propsRef.current.playtestScore;
+        if (store) {
+          const results = store.getAllResults();
+          if (results.length < lightingSeenRef.current) {
+            lightingSeenRef.current = 0;
+            skin.resetRuntime();
+            skinHudRef.current?.reset();
+          }
+          for (let i = lightingSeenRef.current; i < results.length; i++) {
+            const result = results[i];
+            if (result.judgement !== "miss" && result.part !== "ln-head") {
+              skin.triggerHit(result.column, nowMs);
+            }
+          }
+          lightingSeenRef.current = results.length;
+        }
+        skin.drawLighting(ctx, stage, nowMs);
       }
-      ctx.restore();
+      // The stage bottom sits over everything on the stage, notes included,
+      // which is what lets skins use it as a lane cover. In the editor it
+      // only shows with receptors on: with them off the editor shows what
+      // the line has passed, and a cover would hide exactly that.
+      if ((playtest || receptorsOnRef.current) && propsRef.current.skinLaneCover !== false) {
+        skin.drawStageForeground(ctx, stage, nowMs);
+      }
+
+      // The skin's own HUD in osu! layout: hit bursts, combo, score and
+      // health, where and how osu! draws them.
+      const hud = skinHudRef.current;
+      const store = propsRef.current.playtestScore;
+      if (osuOn && hud && store) {
+        const snapshot = store.getSnapshot();
+        const anyHolding = holdingColumns.some(Boolean);
+        hud.preview = propsRef.current.hudPreview === true;
+        hud.update(nowMs, { state: snapshot, holding: anyHolding });
+        const show = propsRef.current.osuHud;
+        const placed = propsRef.current.skinHudPlacements ?? {};
+        const stageOf = (c: number) => stage.columns[c]?.stage ?? 0;
+        if (show?.health !== false) hud.drawHealth(ctx, stage);
+        if (show?.judgement !== false) hud.drawJudgement(ctx, stage, nowMs, stageOf, placed.judgement);
+        if (show?.combo !== false) hud.drawCombo(ctx, stage, nowMs, anyHolding, placed.combo);
+        if (show?.score !== false) hud.drawScore(ctx, width, height, snapshot.accuracy, placed.accuracy);
+        const boxes = propsRef.current.skinHudBoxesRef;
+        if (boxes) {
+          boxes.current = {
+            combo: hud.comboBox(stage) ?? undefined,
+            judgement: hud.judgementBox(stage, stageOf) ?? undefined,
+            accuracy: hud.scoreBox(width, height, snapshot.accuracy) ?? undefined,
+          };
+        }
+      } else if (propsRef.current.skinHudBoxesRef) {
+        propsRef.current.skinHudBoxesRef.current = null;
+      }
     }
 
     const clipPreview = clipDropPreviewRef.current;
@@ -1983,10 +2034,8 @@ export function ManiaEditor(props: ManiaEditorProps) {
             propsRef.current.view.snapDivisor,
           ),
         );
-        const sprite = skinCols[col]?.note ?? null;
-        if (sprite) {
-          drawSprite(ctx, sprite, x, y, laneWidth, up);
-        } else {
+        const ghostSkin = snapColours ? null : skin;
+        if (!(ghostSkin && stage && ghostSkin.drawNote(ctx, stage, col, y, nowMs))) {
           ctx.fillStyle = noteColor(col);
           roundRect(ctx, x + 3, up ? y : y - defaultNoteHeight, laneWidth - 6, defaultNoteHeight, 4);
           ctx.fill();
@@ -2014,12 +2063,16 @@ export function ManiaEditor(props: ManiaEditorProps) {
       }
     }
 
-    ctx.strokeStyle = accentColour();
-    ctx.lineWidth = 2;
-    ctx.beginPath();
-    ctx.moveTo(originX, phY);
-    ctx.lineTo(originX + playfieldWidth, phY);
-    ctx.stroke();
+    // The editor's judgement line. In osu! layout the skin draws its own
+    // (StageHint, JudgementLine), and a second line would not be osu!'s.
+    if (!osuOn) {
+      ctx.strokeStyle = accentColour();
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(originX, phY);
+      ctx.lineTo(originX + playfieldWidth, phY);
+      ctx.stroke();
+    }
 
     if (inKiai && !propsRef.current.zenMode) {
       const blink = 0.3 + 0.2 * (0.5 + 0.5 * Math.sin(performance.now() / 280));
@@ -2060,9 +2113,12 @@ export function ManiaEditor(props: ManiaEditorProps) {
     liveCurrentTime,
     noteColor,
     noteBounds,
+    osuStage,
     playheadY,
     ppms,
     selectionScreenRect,
+    skinFor,
+    skinStage,
     timeToY,
     yToTime,
   ]);
@@ -2218,7 +2274,7 @@ export function ManiaEditor(props: ManiaEditorProps) {
     if (col < 0 || col >= keyCount) return null;
     const up = propsRef.current.upscroll === true;
     const touch = propsRef.current.mobile && touchSessionRef.current;
-    const reach = tailReach(skinColsRef.current[col]);
+    const reach = tailReach(col);
     for (let i = notes.length - 1; i >= 0; i--) {
       const n = notes[i];
       if (n.column !== col || n.endTime === undefined || n.endTime <= n.startTime) {

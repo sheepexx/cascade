@@ -9,6 +9,7 @@ import type { Ref } from "react";
 import { type AudioSeekSignal, type AudioSeekTransition } from "../../lib/audioSeek";
 import type { EditorViewportChannel } from "../../lib/editorViewport";
 import type { EditorTool } from "../../lib/placementTool";
+import type { PlaytestScoreStore } from "../../lib/playtestScoreStore";
 
 /**
  * Types the editor's component and its hooks share.
@@ -103,6 +104,36 @@ export type ManiaEditorProps = {
   hitPosition?: number;
   /** Draw the glow under a column as a note is hit. */
   hitLight?: boolean;
+  /**
+   * Playtest in osu! skin layout: with a skin, the stage is placed and sized
+   * the way osu!stable places it (ColumnStart, ColumnWidth, HitPosition) and
+   * the skin's combo, hit bursts, score and health bar are drawn here.
+   * Cascade's playfield zoom and judgement line offset do not apply.
+   */
+  osuLayout?: boolean;
+  /** The run's score and health, for the skin's HUD and hit lighting. */
+  playtestScore?: PlaytestScoreStore;
+  /** Which of the skin's HUD pieces show in osu! layout. All show when unset. */
+  osuHud?: { combo: boolean; judgement: boolean; score: boolean; health: boolean };
+  /** Playfield size in osu! layout, relative to the skin's own. */
+  osuScale?: number;
+  /** HUD-editor placements of the skin's combo, hit burst and score in osu! layout. */
+  skinHudPlacements?: Partial<Record<"combo" | "judgement" | "accuracy", { x: number; y: number; scale: number }>>;
+  /**
+   * Filled every frame with where the skin's combo, hit burst and score sit
+   * before placement, in CSS px of the canvas, for the HUD editor's handles.
+   */
+  skinHudBoxesRef?: {
+    current: Partial<Record<"combo" | "judgement" | "accuracy", { x: number; y: number; width: number; height: number }>> | null;
+  };
+  /** The HUD editor is open: the skin shows a sample combo and hit burst while none is live. */
+  hudPreview?: boolean;
+  /** Draw the skin's art beside the stage. On when unset. */
+  skinStageArt?: boolean;
+  /** Draw the skin's stage bottom (its lane cover). On when unset. */
+  skinLaneCover?: boolean;
+  /** Bar lines for osu! layout: the start of each measure, in map time. */
+  barlines?: readonly number[];
   /**
    * Filled with where the playfield and its judgement line are, in CSS pixels
    * of the canvas, every frame; the HUD editor lays its handles over them.

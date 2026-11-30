@@ -42,6 +42,7 @@ export function isPlaytestTypingTarget(target: EventTarget | null): boolean {
 export function usePlaytestInput({
   active,
   paused,
+  ended = false,
   keyCount,
   keybinds,
   quickRestartCode,
@@ -56,6 +57,8 @@ export function usePlaytestInput({
 }: {
   active: boolean;
   paused: boolean;
+  /** The run is over and its results are up: Esc belongs to them. */
+  ended?: boolean;
   keyCount: number;
   keybinds: PlaytestKeybinds;
   quickRestartCode: string;
@@ -95,6 +98,7 @@ export function usePlaytestInput({
     onToggleAutoplay,
     onScrollSpeed,
     paused,
+    ended,
   });
   handlers.current = {
     onPress,
@@ -104,6 +108,7 @@ export function usePlaytestInput({
     onToggleAutoplay,
     onScrollSpeed,
     paused,
+    ended,
   };
 
   const publishHeld = useCallback(() => {
@@ -158,6 +163,8 @@ export function usePlaytestInput({
       if (isPlaytestTypingTarget(e.target)) return;
       const h = handlers.current;
       if (e.key === "Escape") {
+        // A finished run has nothing to pause; its results screen leaves on Esc.
+        if (h.ended) return;
         e.preventDefault();
         e.stopImmediatePropagation();
         h.onPause();

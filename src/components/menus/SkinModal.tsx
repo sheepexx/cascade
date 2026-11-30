@@ -63,6 +63,12 @@ type Props = {
   /** App-level, shared with the editor and the playtest HUD editor. */
   hitLight: boolean;
   onHitLight: (value: boolean) => void;
+  /** The skin's art beside the stage, in the editor and playtest. */
+  stageArt: boolean;
+  onStageArt: (value: boolean) => void;
+  /** The skin's stage bottom (lane cover), in the editor and playtest. */
+  laneCover: boolean;
+  onLaneCover: (value: boolean) => void;
   error: string | null;
 };
 
@@ -71,6 +77,10 @@ export function SkinModal({
   onClose,
   hitLight,
   onHitLight,
+  stageArt,
+  onStageArt,
+  laneCover,
+  onLaneCover,
   skin,
   hitsoundSource,
   hitsoundSkin,
@@ -231,6 +241,10 @@ export function SkinModal({
             busy={busy}
             hitLight={hitLight}
             onHitLight={onHitLight}
+            stageArt={stageArt}
+            onStageArt={onStageArt}
+            laneCover={laneCover}
+            onLaneCover={onLaneCover}
             loadingName={loadingName}
             savedSkins={savedSkins}
             onClearSkin={onClearSkin}
@@ -393,7 +407,7 @@ function PreviewNote({
       </span>
     );
   }
-  if (!mode.columns.some((column) => column.noteUrl)) {
+  if (!mode.assets.columns.some((column) => column.note.length > 0)) {
     return (
       <span className="text-[11px] text-amber-300/80">
         This skin ships no {activeKeyCount}K note images — notes keep the
@@ -441,6 +455,10 @@ function LookTab({
   savedSkins,
   hitLight,
   onHitLight,
+  stageArt,
+  onStageArt,
+  laneCover,
+  onLaneCover,
   onClearSkin,
   onApplyPreset,
   onApplySaved,
@@ -452,6 +470,10 @@ function LookTab({
   savedSkins: SavedSkinBlob[];
   hitLight: boolean;
   onHitLight: (value: boolean) => void;
+  stageArt: boolean;
+  onStageArt: (value: boolean) => void;
+  laneCover: boolean;
+  onLaneCover: (value: boolean) => void;
   onClearSkin: () => void;
   onApplyPreset: (preset: (typeof PRESET_SKINS)[number]) => void;
   onApplySaved: (skin: SavedSkinBlob) => void;
@@ -527,15 +549,53 @@ function LookTab({
       <OsuSkinsSection disabled={busy} onUse={onImport} />
 
       <section>
-        <SectionHeading tip="The glow drawn under a column as a note is hit. Skins that draw their own hit lighting will want this off. It applies to the editor and to playtest.">
+        <SectionHeading tip="These apply to the editor and to playtest.">
           Playfield
         </SectionHeading>
-        <label className="flex items-center justify-between gap-3 rounded-md bg-white/[0.03] px-3 py-2.5">
-          <span className="text-sm text-slate-200">Hit light</span>
-          <Toggle checked={hitLight} onChange={onHitLight} aria-label="Hit light" />
-        </label>
+        <div className="flex flex-col gap-1.5">
+          <PlayfieldToggle
+            label="Hit light"
+            detail="The glow under a column as a note is hit. Skins with their own hit lighting look better without it."
+            checked={hitLight}
+            onChange={onHitLight}
+          />
+          <PlayfieldToggle
+            label="Stage images"
+            detail="The skin's art beside the stage."
+            checked={stageArt}
+            onChange={onStageArt}
+          />
+          <PlayfieldToggle
+            label="Lane cover"
+            detail="The skin's stage bottom, which many skins use to cover the top of the lanes."
+            checked={laneCover}
+            onChange={onLaneCover}
+          />
+        </div>
       </section>
     </div>
+  );
+}
+
+function PlayfieldToggle({
+  label,
+  detail,
+  checked,
+  onChange,
+}: {
+  label: string;
+  detail: string;
+  checked: boolean;
+  onChange: (value: boolean) => void;
+}) {
+  return (
+    <label className="flex items-center justify-between gap-3 rounded-md bg-white/[0.03] px-3 py-2.5">
+      <span className="flex min-w-0 flex-col">
+        <span className="text-sm text-slate-200">{label}</span>
+        <span className="text-xs text-slate-500">{detail}</span>
+      </span>
+      <Toggle checked={checked} onChange={onChange} aria-label={label} />
+    </label>
   );
 }
 

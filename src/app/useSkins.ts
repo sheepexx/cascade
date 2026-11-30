@@ -117,15 +117,15 @@ export function useSkins({
       );
       if (target === "hitsound") {
         setHitsoundSkin((prev) => {
-          if (prev && prev !== skin) prev.objectUrls.forEach(URL.revokeObjectURL);
+          if (prev && prev !== skin) prev.dispose();
           return loaded;
         });
         setHitsoundSkinSource("selected");
       } else {
         setSkin((prev) => {
-          if (prev && prev !== hitsoundSkin) {
-            prev.objectUrls.forEach(URL.revokeObjectURL);
-          }
+          // The old skin's decoded images and URLs go with it, so switching
+          // skins never leaves stale textures behind.
+          if (prev && prev !== hitsoundSkin) prev.dispose();
           return loaded;
         });
       }
@@ -320,7 +320,7 @@ export function useSkins({
   const onClearSkin = useCallback(() => {
     setSkinError(null);
     setSkin((prev) => {
-      if (prev) prev.objectUrls.forEach(URL.revokeObjectURL);
+      prev?.dispose();
       return null;
     });
   }, []);

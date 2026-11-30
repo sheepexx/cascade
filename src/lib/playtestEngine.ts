@@ -55,6 +55,8 @@ export type PlaytestEngine = {
   holding: ReadonlySet<string>;
   /** Long notes that were missed or let go, drawn dimmed as they scroll by. */
   dropped: ReadonlySet<string>;
+  /** Whether every note of the run has been judged, hold ends included. */
+  finished(): boolean;
 };
 
 const HIT = (j: ManiaJudgement | null) => j !== null && j !== "miss";
@@ -241,6 +243,14 @@ export function createPlaytestEngine({
     hidden,
     holding,
     dropped,
+
+    finished() {
+      for (let column = 0; column < columns.length; column++) {
+        advance(column);
+        if (cursor[column] < columns[column].length) return false;
+      }
+      return true;
+    },
 
     press(column, time, targetId) {
       const out: PlaytestEvent[] = [];

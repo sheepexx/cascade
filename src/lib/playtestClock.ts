@@ -68,6 +68,29 @@ export function runStartTime(
   return Math.min(startTime, firstNoteTime - leadIn);
 }
 
+/** A skip has to save at least this much real time to be offered. */
+export const MIN_SKIP_MS = 1000;
+
+/**
+ * Where a skip lands for a run that begins playing at `playFrom`: the
+ * lead-in before the first note, as osu! skips to. Null when the run starts
+ * close enough to its first note that there is nothing worth skipping, or
+ * has no notes at all.
+ */
+export function playtestSkipTarget(
+  playFrom: number,
+  firstNoteTime: number | null,
+  rate: number,
+): number | null {
+  if (firstNoteTime === null) return null;
+  const r = safeRate(rate);
+  const target = firstNoteTime - PLAYTEST_LEAD_IN_MS * r;
+  return target - playFrom >= MIN_SKIP_MS * r ? target : null;
+}
+
+/** How long a finished run lingers before its results, in real ms. */
+export const RESULTS_DELAY_MS = 1000;
+
 /**
  * Offsets saved before the single clock, when one number either moved only
  * the notes ("visual") or only the judging ("audio"). An audio-mode value

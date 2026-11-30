@@ -1321,6 +1321,13 @@ export function AppSettingsModal({
                   }
                 />
               </SettingRow>
+              <SettingRow label={t("settings.osuLayout")} tip={t("settings.osuLayoutHint")}>
+                <Toggle
+                  checked={playtest.osuLayout}
+                  onChange={(osuLayout) => patchPlaytest({ osuLayout })}
+                  aria-label={t("settings.osuLayout")}
+                />
+              </SettingRow>
             </SettingsSection>
 
             <SettingsSection

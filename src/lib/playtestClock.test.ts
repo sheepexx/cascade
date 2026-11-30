@@ -6,6 +6,7 @@ import {
   inputTime,
   migrateLegacyOffsets,
   runStartTime,
+  playtestSkipTarget,
 } from "./playtestClock";
 
 const timing = { rate: 1, audioOffsetMs: 0, inputOffsetMs: 0 };
@@ -70,5 +71,18 @@ describe("migrateLegacyOffsets", () => {
     expect(migrateLegacyOffsets({ audioOffsetMs: 10, offsetMs: 40 })).toBeNull();
     expect(migrateLegacyOffsets({})).toBeNull();
     expect(migrateLegacyOffsets(undefined)).toBeNull();
+  });
+});
+
+describe("playtestSkipTarget", () => {
+  it("skips to two seconds before the first note when that saves at least a second", () => {
+    expect(playtestSkipTarget(0, 10000, 1)).toBe(8000);
+    expect(playtestSkipTarget(7500, 10000, 1)).toBeNull();
+    expect(playtestSkipTarget(6000, 10000, 1)).toBe(8000);
+    expect(playtestSkipTarget(0, null, 1)).toBeNull();
+  });
+
+  it("measures the lead-in in real time at other rates", () => {
+    expect(playtestSkipTarget(0, 10000, 1.5)).toBe(7000);
   });
 });

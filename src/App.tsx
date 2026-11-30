@@ -254,6 +254,7 @@ import type { MapCardPresetOption } from "./lib/mapCard";
 import { detectBpmFromBuffer, type BpmDetection } from "./lib/bpmDetect";
 import { notesFollowingTiming, sortedPoints } from "./lib/timing";
 import { hasSv } from "./lib/sv";
+import { barlineTimes } from "./lib/barlines";
 import { editorKeyLabel, normalizeEditorKeybinds } from "./lib/editorKeybinds";
 import { MAX_UI_SCALE, MIN_UI_SCALE, uiScaleFromWheel } from "./lib/uiScale";
 import { OnScreenDisplay } from "./components/ui/OnScreenDisplay";
@@ -541,6 +542,10 @@ export default function App() {
   const playtestRef = useRef(playtest);
   playtestRef.current = playtest;
   const playfieldBoundsRef = useRef<PlayfieldBounds | null>(null);
+  // Where the skin draws its combo, hit burst and score, for the HUD editor.
+  const skinHudBoxesRef = useRef<Partial<
+    Record<"combo" | "judgement" | "accuracy", { x: number; y: number; width: number; height: number }>
+  > | null>(null);
   // The editor's layout editor. Playtest has its own, driven by playtest.hudEditing.
   const [layoutEditing, setLayoutEditing] = useState(false);
   // The panel arranger (Appearance, or the command palette).
@@ -1012,6 +1017,8 @@ export default function App() {
   projectStartedRef.current = projectStarted;
   const {
     activeSkin,
+    osuLayoutActive,
+    skipPlaytestIntro,
     autoplaySummary,
     exitPlaytest,
     heldPlaytestKeys,
@@ -1222,6 +1229,24 @@ export default function App() {
   const editorView = useMemo(
     () => ({ ...view, scrollSpeed: playfieldLayout.scrollSpeed }),
     [view, playfieldLayout.scrollSpeed],
+  );
+  // A skin with UpsideDown: 1 always plays upside down in osu!, so a run in
+  // osu! skin layout does too.
+  const playfieldUpscroll =
+    appSettings.upscroll || (osuLayoutActive && activeSkin?.assets.config.upsideDown === true);
+  // Bar lines, which a skinned run draws as osu! does.
+  const playtestBarlines = useMemo(
+    () => (playtest.active && activeSkin ? barlineTimes(activeTimingPoints, active.notes) : undefined),
+    [playtest.active, activeSkin, activeTimingPoints, active.notes],
+  );
+  const osuHud = useMemo(
+    () => ({
+      combo: hudSettings.showCombo,
+      judgement: hudSettings.showJudgements,
+      score: hudSettings.showAccuracy,
+      health: true,
+    }),
+    [hudSettings.showCombo, hudSettings.showJudgements, hudSettings.showAccuracy],
   );
 
   const onAudioFile = useCallback(
@@ -2185,6 +2210,63 @@ export default function App() {
     if (exportCheck || pendingImport || showHomeConfirm || exitConfirm)
       playUiSound("areYouSure");
   }, [exportCheck, pendingImport, showHomeConfirm, exitConfirm]);
+
+  // Esc in the editor, once nothing else wants it: open windows and menus
+  // close themselves, the playfield steps back through a drag, the selection
+  // and the placement tool, side panels fold away, and only then does it ask
+  // to go back to the menu. A playtest keeps Esc for pausing.
+  const escStateRef = useRef({
+    hasProject: false,
+    playtestActive: false,
+    commentsOpen: false,
+    layoutEditing: false,
+    panelsArranging: false,
+    blocked: false,
+  });
+  escStateRef.current = {
+    hasProject: projectStarted,
+    playtestActive: playtest.active,
+    commentsOpen,
+    layoutEditing,
+    panelsArranging,
+    blocked:
+      modal !== null ||
+      packCreatorOpen ||
+      phoneMenuOpen ||
+      askBgScope ||
+      mapperPrompt !== null ||
+      pendingImport !== null ||
+      exportCheck !== null ||
+      showHomeConfirm ||
+      exitConfirm ||
+      pendingDeleteDiffIds !== null,
+  };
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "Escape" || e.repeat || e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return;
+      if (isTypingTarget(e.target)) return;
+      // What was open is judged as the key goes down, before anything closes:
+      // Esc that shuts a window, menu or dialog does nothing more.
+      const s = escStateRef.current;
+      if (!s.hasProject || s.playtestActive || s.blocked) return;
+      if (document.querySelector('[role="dialog"], [role="menu"], [role="listbox"], [aria-modal="true"]')) return;
+      const step = s.commentsOpen
+        ? () => setCommentsOpen(false)
+        : s.layoutEditing
+          ? () => setLayoutEditing(false)
+          : s.panelsArranging
+            ? () => setPanelsArranging(false)
+            : () => setShowHomeConfirm(true);
+      // Acted on after every other listener has had the key, whichever order
+      // they were added in, so the playfield's own steps (a drag, the
+      // selection, the placement tool) come first.
+      window.setTimeout(() => {
+        if (!e.defaultPrevented) step();
+      }, 0);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
 
   useEffect(() => {
     const id = window.setTimeout(() => saveViewPreferences(view), 200);
@@ -3186,12 +3268,22 @@ export default function App() {
                 dimBackground={playfieldLayout.backgroundDim}
                 backgroundBlur={appSettings.backgroundBlur}
                 skin={activeSkin}
+                skinStageArt={appSettings.skinStageArt}
+                skinLaneCover={appSettings.skinLaneCover}
+                osuLayout={osuLayoutActive}
+                osuScale={playtestSettings.skinScale}
+                skinHudPlacements={playtestSettings.skinHud}
+                skinHudBoxesRef={skinHudBoxesRef}
+                hudPreview={playtest.hudEditing}
+                playtestScore={playtest.active ? playtestScore : undefined}
+                osuHud={osuHud}
+                barlines={playtestBarlines}
                 playfieldScale={playfieldLayout.scale}
                 noteHeightScale={playfieldLayout.noteHeightScale}
                 longNoteBodyScale={playfieldLayout.longNoteBodyScale}
                 smoothScrolling={appSettings.smoothScrolling}
                 showTimingLines={appSettings.showTimingLines}
-                upscroll={appSettings.upscroll}
+                upscroll={playtest.active ? playfieldUpscroll : appSettings.upscroll}
                 svPreview={
                   hasSv(activeTimingPoints, {
                     bpmScroll: appSettings.bpmAffectsScroll,
@@ -3355,6 +3447,8 @@ export default function App() {
                       dimBackground={appSettings.dimBackground}
                       backgroundBlur={appSettings.backgroundBlur}
                       skin={referenceSkin}
+                      skinStageArt={appSettings.skinStageArt}
+                      skinLaneCover={appSettings.skinLaneCover}
                       playfieldScale={appSettings.playfieldScale}
                       noteHeightScale={appSettings.noteHeightScale}
                       longNoteBodyScale={appSettings.longNoteBodyScale}
@@ -3461,8 +3555,21 @@ export default function App() {
                 windows={playtestWindows}
                 getCurrentTime={playtestGameplayTime}
                 hitLineFromEdge={PLAYTEST_HIT_LINE_FROM_EDGE + playfieldLayout.hitPosition}
-                upscroll={appSettings.upscroll}
+                upscroll={playfieldUpscroll}
                 skin={playtestLook}
+                osuLayout={osuLayoutActive}
+                skinHudBoxesRef={skinHudBoxesRef}
+                healthHistory={playtestScore.getHealthHistory}
+                beatmap={{
+                  artist: meta.artist,
+                  title: meta.title,
+                  difficulty: active.name,
+                  creator: meta.creator,
+                }}
+                player={authUser?.username ?? null}
+                backgroundUrl={activeBg?.url ?? null}
+                skipTarget={playtest.skipTarget}
+                onSkip={skipPlaytestIntro}
                 keyCount={active.keyCount}
                 heldKeys={heldPlaytestKeys}
                 onContinue={resumePlaytest}
@@ -3760,11 +3867,13 @@ export default function App() {
       {importingMap && (
         <div className="loader-fade-in fixed inset-0 z-[55] flex flex-col items-center justify-center gap-8 bg-ink-900/80">
           <img
-            src={`${import.meta.env.BASE_URL}logo.png?v=4`}
+            // The round, transparent logo: logo.png is the square app icon,
+            // whose background showed as a box behind the mark.
+            src={`${import.meta.env.BASE_URL}logo.svg?v=1`}
             alt=""
             draggable={false}
             onDragStart={(e) => e.preventDefault()}
-            className="loader-logo-pulse loader-content-in h-20 w-20 select-none rounded-2xl object-cover"
+            className="loader-logo-pulse loader-content-in h-20 w-20 select-none rounded-full"
           />
           <div className="loader-content-in flex h-12 items-end gap-1.5">
             {[0, 1, 2, 3, 4, 5, 6].map((i) => (
@@ -4325,6 +4434,8 @@ export default function App() {
                 dimBackground={appSettings.dimBackground}
                 backgroundBlur={appSettings.backgroundBlur}
                 skin={skin?.keymodes[active.keyCount] ?? null}
+                skinStageArt={appSettings.skinStageArt}
+                skinLaneCover={appSettings.skinLaneCover}
                 // The dialog's stage is roughly a third the height of the real
                 // one, and lane width does not shrink with it, so the editor's
                 // own scale would fill the frame with two notes. This keeps the
@@ -4357,6 +4468,10 @@ export default function App() {
           }
           hitLight={appSettings.hitLight}
           onHitLight={(hitLight) => setAppSettings((s) => ({ ...s, hitLight }))}
+          stageArt={appSettings.skinStageArt}
+          onStageArt={(skinStageArt) => setAppSettings((s) => ({ ...s, skinStageArt }))}
+          laneCover={appSettings.skinLaneCover}
+          onLaneCover={(skinLaneCover) => setAppSettings((s) => ({ ...s, skinLaneCover }))}
           onApplyPreset={onApplyPresetSkin}
           onApplySavedSkin={onApplyLocalSkin}
           onSkinFile={onSkinFile}

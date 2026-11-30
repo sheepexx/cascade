@@ -1,6 +1,18 @@
-import { useEffect, useState, useSyncExternalStore, type ReactNode } from "react";
+import { useEffect, useMemo, useState, useSyncExternalStore, type ReactNode } from "react";
 import type { HudElementId, HudPlacement, LoadedSkin, PlaytestSettings } from "../types";
-import { HUD_VISIBILITY, hudPlacement, withPlacement, type PlayfieldBounds } from "../lib/hudLayout";
+import type { SkinFiles, TextureRef } from "../lib/skin/assets";
+import type { HealthPoint } from "../lib/skin/health";
+import type { ManiaJudgementKey } from "../lib/skin/maniaAssets";
+import { keymodeSkin } from "../lib/skinImport";
+import { SkinnedResults } from "./SkinnedResults";
+import { PlaytestSkip } from "./PlaytestSkip";
+import {
+  HUD_VISIBILITY,
+  SKIN_HUD_ELEMENTS,
+  placementOf,
+  placementPatch,
+  type PlayfieldBounds,
+} from "../lib/hudLayout";
 import { HudEditorPanel, HudItem, PlayfieldHandles, type HudTarget } from "./HudEditor";
 import { keyLabel } from "../lib/playtestKeybinds";
 import type {
@@ -62,6 +74,14 @@ export function PlaytestOverlay({
   playfieldBoundsRef,
   npsGraph,
   runStats,
+  osuLayout = false,
+  healthHistory,
+  beatmap,
+  player = null,
+  backgroundUrl = null,
+  skipTarget = null,
+  onSkip,
+  skinHudBoxesRef,
 }: {
   store: PlaytestScoreStore;
   ended: boolean;
@@ -90,6 +110,22 @@ export function PlaytestOverlay({
   playfieldBoundsRef: { current: PlayfieldBounds | null };
   npsGraph: ReactNode;
   runStats: ReactNode;
+  /**
+   * osu! skin layout is on and a skin is in use: the skin draws the combo,
+   * hit bursts, score and accuracy on the playfield, and the run ends on its
+   * ranking screen. Cascade's own versions of those step aside.
+   */
+  osuLayout?: boolean;
+  /** Health after each judgement, for the ranking screen's graph. */
+  healthHistory?: () => readonly HealthPoint[];
+  beatmap?: { artist: string; title: string; difficulty: string; creator: string };
+  player?: string | null;
+  backgroundUrl?: string | null;
+  /** Gameplay time a skip lands on, when the run starts well before its first note. */
+  skipTarget?: number | null;
+  onSkip?: () => void;
+  /** Where the skin draws its combo, hit burst and score, for the HUD editor's handles. */
+  skinHudBoxesRef?: { current: SkinHudBoxes | null };
 }) {
   const t = useT();
   const state = useSyncExternalStore(store.subscribe, store.getSnapshot);
@@ -104,14 +140,14 @@ export function PlaytestOverlay({
   const edge = upscroll ? "top" : "bottom";
   const item = (id: HudElementId) => ({
     id,
-    placement: hudPlacement(settings.hud, id),
+    placement: placementOf(settings, id, osuLayout),
     visible: settings[HUD_VISIBILITY[id]] === true,
     editing,
     previewScale,
     selected: selected === id,
     onSelect: setSelected,
     onPlace: (target: HudElementId, placement: HudPlacement) =>
-      onPatch({ hud: withPlacement(settings.hud, target, placement) }),
+      onPatch(placementPatch(settings, target, placement, osuLayout)),
   });
 
   return (
@@ -127,17 +163,21 @@ export function PlaytestOverlay({
           onHitPosition={(hitPosition) => onPatch({ hitPosition })}
         />
       )}
-      {(editing || state.combo > 0) && (
+      {osuLayout && editing && skinHudBoxesRef && (
+        // The skin draws these on the playfield; here are their handles.
+        <SkinHudHandles boxesRef={skinHudBoxesRef} item={item} />
+      )}
+      {!osuLayout && (editing || state.combo > 0) && (
         <HudItem
           {...item("combo")}
           className="left-1/2 -translate-x-1/2 -translate-y-1/2"
           style={{ top: `${COMBO_FROM_TOP * 100}%` }}
         >
-          <Combo value={state.combo} skin={skin} enabled={settings.useSkinComboFont} />
+          <Combo value={state.combo} skin={skin} keyCount={keyCount} enabled={settings.useSkinComboFont} />
         </HudItem>
       )}
 
-      {latest && (
+      {!osuLayout && latest && (
         <HudItem
           {...item("judgement")}
           className="left-1/2 -translate-x-1/2"
@@ -150,7 +190,7 @@ export function PlaytestOverlay({
               key={`${latest.noteId}:${latest.part}:${judged}`}
               className={editing ? "" : latest.judgement === "miss" ? "pt-judge-miss" : "pt-judge-hit"}
             >
-              <Judgement result={latest} skin={skin} enabled={settings.useSkinJudgements} />
+              <Judgement result={latest} skin={skin} keyCount={keyCount} enabled={settings.useSkinJudgements} />
             </div>
             {settings.showHitError && latest.judgement !== "miss" && (
               <div
@@ -165,7 +205,7 @@ export function PlaytestOverlay({
         </HudItem>
       )}
 
-      <HudItem {...item("accuracy")} className="right-4 top-4">
+      {!osuLayout && <HudItem {...item("accuracy")} className="right-4 top-4">
         <div className="flex flex-col items-end gap-2">
           <div className="text-3xl font-bold tabular-nums leading-none text-white drop-shadow-[0_2px_8px_rgba(0,0,0,0.7)]">
             {state.accuracy.toFixed(2)}%
@@ -176,11 +216,18 @@ export function PlaytestOverlay({
             </div>
           )}
         </div>
-      </HudItem>
+      </HudItem>}
+      {osuLayout && !editing && (settings.rate ?? 1) !== 1 && (
+        // The skin's score and accuracy take the corner; the rate, which
+        // osu! would show as a mod icon, sits under them.
+        <div className="absolute right-4 top-[13%] rounded-full border border-accent/40 bg-accent/20 px-2.5 py-0.5 text-xs font-semibold text-accent-soft shadow-lg backdrop-blur">
+          {t("playtest.rate", { rate: settings.rate ?? 1 })}
+        </div>
+      )}
       <HudItem
         {...item("counts")}
         className="right-4"
-        style={{ top: (settings.rate ?? 1) !== 1 ? "5.25rem" : "3.375rem" }}
+        style={{ top: osuLayout ? "17%" : (settings.rate ?? 1) !== 1 ? "5.25rem" : "3.375rem" }}
       >
         <div className="float-chip grid grid-cols-2 gap-x-3 gap-y-0.5 px-3 py-2 text-[11px] text-slate-300">
           <Counts counts={state.judgements} />
@@ -270,9 +317,34 @@ export function PlaytestOverlay({
         </div>
       )}
 
-      {!editing && ended && (
+      {!editing && !ended && !paused && skipTarget !== null && onSkip && (
+        <PlaytestSkip
+          target={skipTarget}
+          getCurrentTime={getCurrentTime}
+          onSkip={onSkip}
+          skin={osuLayout ? skin : null}
+        />
+      )}
+
+      {!editing && ended && osuLayout && skin && beatmap && (
+        <SkinnedResults
+          skin={skin}
+          state={state}
+          healthHistory={healthHistory?.() ?? []}
+          beatmap={beatmap}
+          player={player}
+          backgroundUrl={backgroundUrl}
+          rate={settings.rate ?? 1}
+          onRetry={onRetry}
+          onBack={onReturn}
+        />
+      )}
+
+      {!editing && ended && !(osuLayout && skin && beatmap) && (
         <div className="pointer-events-auto absolute inset-0 grid place-items-center bg-ink-900/45 backdrop-blur-sm">
-          <div className="w-full max-w-sm rounded-2xl border border-white/10 bg-ink-800/92 p-5 text-center shadow-2xl">
+          <EscapeTo onEscape={onReturn} />
+          <div className="results-flash pointer-events-none absolute inset-0 bg-white" aria-hidden />
+          <div className="results-enter w-full max-w-sm rounded-2xl border border-white/10 bg-ink-800/92 p-5 text-center shadow-2xl">
             <h2 className="text-lg font-semibold text-slate-100">
               {t("playtest.results")}
               {(settings.rate ?? 1) !== 1 && (
@@ -316,10 +388,91 @@ export function PlaytestOverlay({
         <PlaytestCountdown endsAt={countdownEndsAt} resuming />
       )}
       {editing && (
-        <HudEditorPanel settings={settings} savedSkinNames={savedSkinNames} hitLight={hitLight} onHitLight={onHitLight} selected={selected} onSelect={setSelected} onPatch={onPatch} onDone={onReturn} />
+        <HudEditorPanel settings={settings} osuLayoutActive={osuLayout} savedSkinNames={savedSkinNames} hitLight={hitLight} onHitLight={onHitLight} selected={selected} onSelect={setSelected} onPatch={onPatch} onDone={onReturn} />
       )}
     </div>
   );
+}
+
+type SkinHudBoxes = Partial<Record<"combo" | "judgement" | "accuracy", { x: number; y: number; width: number; height: number }>>;
+
+/**
+ * Drag and resize handles over the skin's own combo, hit burst and score,
+ * which the playfield canvas draws. Each handle covers the piece's default
+ * spot; the canvas applies the same offset and size around its centre.
+ */
+function SkinHudHandles({
+  boxesRef,
+  item,
+}: {
+  boxesRef: { current: SkinHudBoxes | null };
+  item: (id: HudElementId) => Omit<Parameters<typeof HudItem>[0], "children">;
+}) {
+  const [boxes, setBoxes] = useState<SkinHudBoxes | null>(null);
+  useEffect(() => {
+    let raf = 0;
+    const tick = () => {
+      const next = boxesRef.current;
+      setBoxes((prev) => (sameBoxes(prev, next) ? prev : next && { ...next }));
+      raf = requestAnimationFrame(tick);
+    };
+    raf = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(raf);
+  }, [boxesRef]);
+  if (!boxes) return null;
+  return (
+    <>
+      {SKIN_HUD_ELEMENTS.map((id) => {
+        const box = boxes[id as keyof SkinHudBoxes];
+        if (!box) return null;
+        // A tiny piece still gets a grabbable handle, centred on it so the
+        // handle and the art scale about the same point.
+        const width = Math.max(24, box.width);
+        const height = Math.max(16, box.height);
+        return (
+          <HudItem
+            key={id}
+            {...item(id)}
+            style={{ left: box.x - (width - box.width) / 2, top: box.y - (height - box.height) / 2 }}
+          >
+            <div style={{ width, height }} />
+          </HudItem>
+        );
+      })}
+    </>
+  );
+}
+
+function sameBoxes(a: SkinHudBoxes | null, b: SkinHudBoxes | null): boolean {
+  if (a === b) return true;
+  if (!a || !b) return false;
+  for (const id of ["combo", "judgement", "accuracy"] as const) {
+    const x = a[id];
+    const y = b[id];
+    if (!x || !y) {
+      if (x !== y) return false;
+      continue;
+    }
+    if (Math.abs(x.x - y.x) > 0.5 || Math.abs(x.y - y.y) > 0.5 || Math.abs(x.width - y.width) > 0.5 || Math.abs(x.height - y.height) > 0.5) {
+      return false;
+    }
+  }
+  return true;
+}
+
+/** Leaves the results with Esc, as osu!'s ranking screen does. */
+function EscapeTo({ onEscape }: { onEscape: () => void }) {
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.code !== "Escape") return;
+      e.preventDefault();
+      e.stopPropagation();
+      onEscape();
+    };
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
+  }, [onEscape]);
+  return null;
 }
 
 function PlaytestCountdown({
@@ -369,23 +522,57 @@ function PlaytestCountdown({
   );
 }
 
+/** Object URLs for skin images, made as they are needed. */
+function useSkinUrls(files: SkinFiles | null, refs: (TextureRef | null | undefined)[]): (string | null)[] {
+  const key = refs.map((r) => r?.path ?? "").join("|");
+  const [urls, setUrls] = useState<Record<string, string>>({});
+  useEffect(() => {
+    if (!files) return;
+    let cancelled = false;
+    for (const ref of refs) {
+      if (!ref) continue;
+      void files.url(ref).then((url) => {
+        if (!cancelled && url) {
+          setUrls((prev) => (prev[ref.path] === url ? prev : { ...prev, [ref.path]: url }));
+        }
+      });
+    }
+    return () => {
+      cancelled = true;
+    };
+    // The refs are captured through their paths.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [files, key]);
+  return refs.map((r) => (r ? (urls[r.path] ?? null) : null));
+}
+
 function Combo({
   value,
   skin,
+  keyCount,
   enabled,
 }: {
   value: number;
   skin: LoadedSkin | null;
+  keyCount: number;
   enabled: boolean;
 }) {
   const digits = String(Math.max(0, value)).split("");
-  const assets = skin?.ui.comboNumbers;
-  const canUseSkin = enabled && digits.every((d) => assets?.[d]);
+  const font = useMemo(
+    () => (skin && enabled ? keymodeSkin(skin, keyCount).assets.comboFont : null),
+    [skin, keyCount, enabled],
+  );
+  const glyphs = useMemo(
+    () => (font ? "0123456789".split("").map((d) => font.glyphs.get(d) ?? null) : []),
+    [font],
+  );
+  const urls = useSkinUrls(font && skin ? skin.files : null, glyphs);
+  const canUseSkin = !!font && digits.every((d) => urls[Number(d)]);
   if (canUseSkin) {
     return (
       <div className="flex items-center justify-center gap-0.5">
         {digits.map((d, i) => (
-          <img key={`${d}:${i}`} src={assets?.[d]} alt={d} className="h-12 w-auto" />
+          <img key={`${d}:${i}`} src={urls[Number(d)] ?? undefined} alt={d} className="h-12 w-auto" />
         ))}
       </div>
     );
@@ -397,16 +584,33 @@ function Combo({
   );
 }
 
+const JUDGEMENT_ASSET: Record<ManiaJudgement, ManiaJudgementKey> = {
+  max: "300g",
+  "300": "300",
+  "200": "200",
+  "100": "100",
+  "50": "50",
+  miss: "0",
+};
+
 function Judgement({
   result,
   skin,
+  keyCount,
   enabled,
 }: {
   result: HitResult;
   skin: LoadedSkin | null;
+  keyCount: number;
   enabled: boolean;
 }) {
-  const src = enabled ? skin?.ui.judgementImages[result.judgement] : null;
+  const refs = useMemo(() => {
+    if (!skin || !enabled) return [];
+    const judgements = keymodeSkin(skin, keyCount).assets.judgements;
+    return ORDER.map((j) => judgements[JUDGEMENT_ASSET[j]][0] ?? null);
+  }, [skin, keyCount, enabled]);
+  const urls = useSkinUrls(skin && enabled ? skin.files : null, refs);
+  const src = enabled ? urls[ORDER.indexOf(result.judgement)] : null;
   if (src) {
     return <img src={src} alt={labelOf(result.judgement)} className="h-16 w-auto" />;
   }

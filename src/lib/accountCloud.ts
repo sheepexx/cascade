@@ -4,6 +4,7 @@ import { isLocale } from "./i18n/core";
 import { getSupabase } from "./supabase";
 import { normalizePlaytestTiming } from "./playtestClock";
 import { normalizeHudLayout } from "./hudLayout";
+import { normalizeSkinScale } from "./playtestSkin";
 import { normalizeMapOverviewLayout } from "./mapOverview";
 import {
   deleteUserMenuBackground,
@@ -127,6 +128,9 @@ export function normalizeAccountSettings(
             DEFAULT_APP_SETTINGS.playtest,
           ),
           hud: normalizeHudLayout(rawPlaytest?.hud),
+          osuLayout: rawPlaytest?.osuLayout !== false,
+          skinScale: normalizeSkinScale(rawPlaytest?.skinScale),
+          skinHud: normalizeHudLayout(rawPlaytest?.skinHud),
           keybinds: stringArrayRecord(rawPlaytest?.keybinds)
             ? rawPlaytest.keybinds
             : DEFAULT_APP_SETTINGS.playtest.keybinds,

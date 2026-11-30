@@ -5,6 +5,7 @@ import {
   type PlaytestState,
 } from "./playtestJudgements";
 import { accuracyFromCounts, addJudgement, scoreFromCounts } from "./playtestScoring";
+import { applyJudgementToHealth, type HealthPoint, type HealthRules } from "./skin/health";
 
 const RECENT_RESULTS = 64;
 
@@ -15,12 +16,18 @@ const RECENT_RESULTS = 64;
  * dense moments that matter. Only the HUD subscribes to this.
  *
  * Scoring itself is Cascade's own (see playtestScoring); this only tallies.
+ * Health follows osu!mania's rules (skin/health) so the skinned HP bar and
+ * the ranking screen's graph have the run's real numbers to show.
  */
 export type PlaytestScoreStore = {
   subscribe(listener: () => void): () => void;
   getSnapshot(): PlaytestState;
-  reset(startTime: number): void;
+  reset(startTime: number, health?: HealthRules | null): void;
   apply(events: readonly PlaytestEvent[]): void;
+  /** Health after every judgement of the run, oldest first. */
+  getHealthHistory(): readonly HealthPoint[];
+  /** Every judgement of the run, oldest first (the snapshot keeps only recent ones). */
+  getAllResults(): readonly HitResult[];
 };
 
 function initialState(startTime: number): PlaytestState {
@@ -36,12 +43,16 @@ function initialState(startTime: number): PlaytestState {
     hitResults: [],
     judgedCount: 0,
     meanError: 0,
+    currentHealth: 1,
   };
 }
 
 export function createPlaytestScoreStore(): PlaytestScoreStore {
   let state = initialState(0);
   let errors = { n: 0, sum: 0, sumSq: 0 };
+  let rules: HealthRules | null = null;
+  let healthHistory: HealthPoint[] = [];
+  let allResults: HitResult[] = [];
   const listeners = new Set<() => void>();
 
   return {
@@ -50,14 +61,19 @@ export function createPlaytestScoreStore(): PlaytestScoreStore {
       return () => listeners.delete(listener);
     },
     getSnapshot: () => state,
-    reset(startTime) {
+    getHealthHistory: () => healthHistory,
+    getAllResults: () => allResults,
+    reset(startTime, health = null) {
       state = initialState(startTime);
       errors = { n: 0, sum: 0, sumSq: 0 };
+      rules = health;
+      healthHistory = [];
+      allResults = [];
       for (const listener of listeners) listener();
     },
     apply(events) {
       if (events.length === 0) return;
-      let { combo, maxCombo, judgements, judgedCount = 0 } = state;
+      let { combo, maxCombo, judgements, judgedCount = 0, currentHealth = 1 } = state;
       const fresh: HitResult[] = [];
       for (const event of events) {
         if (event.kind === "comboBreak") {
@@ -68,6 +84,11 @@ export function createPlaytestScoreStore(): PlaytestScoreStore {
         judgements = addJudgement(judgements, result.judgement);
         judgedCount += 1;
         fresh.push(result);
+        allResults.push(result);
+        if (rules) {
+          currentHealth = applyJudgementToHealth(currentHealth, result.judgement, result.part, rules);
+          healthHistory.push({ time: result.time, health: currentHealth });
+        }
         if (result.judgement === "miss") {
           combo = 0;
         } else {
@@ -88,6 +109,7 @@ export function createPlaytestScoreStore(): PlaytestScoreStore {
         maxCombo,
         judgements,
         judgedCount,
+        currentHealth,
         hitResults: fresh.length
           ? [...state.hitResults, ...fresh].slice(-RECENT_RESULTS)
           : state.hitResults,

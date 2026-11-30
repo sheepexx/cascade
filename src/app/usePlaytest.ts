@@ -24,10 +24,13 @@ import type { PlaytestTiming } from "../lib/playtestClock";
 import {
   MAX_PLAYTEST_SCROLL_SPEED,
   MIN_PLAYTEST_SCROLL_SPEED,
+  RESULTS_DELAY_MS,
   gameplayTime,
   inputTime,
+  playtestSkipTarget,
   runStartTime,
 } from "../lib/playtestClock";
+import { healthRules } from "../lib/skin/health";
 import type { PlaytestEngine } from "../lib/playtestEngine";
 import { createPlaytestEngine } from "../lib/playtestEngine";
 import type { PlaytestNoteIndex } from "../lib/playtestIndex";
@@ -73,6 +76,11 @@ export type PlaytestRuntimeState = {
   countdownEndsAt: number | null;
   /** The countdown is bringing a paused run back rather than starting one. */
   resuming: boolean;
+  /**
+   * Gameplay time a skip lands on, when the run begins well before its first
+   * note; null when there is nothing to skip.
+   */
+  skipTarget: number | null;
 };
 
 export function initialPlaytestState(): PlaytestRuntimeState {
@@ -86,6 +94,7 @@ export function initialPlaytestState(): PlaytestRuntimeState {
     runKey: 0,
     countdownEndsAt: null,
     resuming: false,
+    skipTarget: null,
   };
 }
 
@@ -169,6 +178,8 @@ export function usePlaytest({
   const [playtestScore] = useState(createPlaytestScoreStore);
   const playtestNoteIndexRef = useRef<PlaytestNoteIndex | null>(null);
   const playtestEndArmedRef = useRef(false);
+  /** When the run's last note was judged (performance.now), until it ends. */
+  const playtestDoneAtRef = useRef<number | null>(null);
   /** A run counting in over silence before the song's start. */
   const playtestPreRollRef = useRef<{
     from: number;
@@ -220,7 +231,7 @@ export function usePlaytest({
   useEffect(() => {
     const replace = (next: LoadedSkin | null) =>
       setPlaytestSkin((prev) => {
-        if (prev && prev !== next) prev.objectUrls.forEach(URL.revokeObjectURL);
+        if (prev && prev !== next) prev.dispose();
         return next;
       });
     if (!playtestSkinFile || playtestReusesEditorSkin) {
@@ -247,7 +258,7 @@ export function usePlaytest({
         ? await importOsk(blob, playtestSkinFile).catch(() => null)
         : null;
       if (cancelled) {
-        loaded?.objectUrls.forEach(URL.revokeObjectURL);
+        loaded?.dispose();
         return;
       }
       replace(loaded);
@@ -269,6 +280,9 @@ export function usePlaytest({
         : (playtestSkin ?? skin)
       : skin;
   const activeSkin = playtestLook?.keymodes[active.keyCount] ?? null;
+  // osu! skin layout needs a skin to lay out; without one Cascade's own look
+  // and HUD stay.
+  const osuLayoutActive = playtest.active && playtestSettings.osuLayout && activeSkin !== null;
   const playtestRate = clampPlaytestRate(playtestSettings.rate);
   const playtestWindows = useMemo(
     () => maniaJudgementWindows(active.overallDifficulty, playtestRate),
@@ -379,10 +393,14 @@ export function usePlaytest({
         startTime,
       });
       playtestEngineNotesRef.current = active.notes;
-      playtestScore.reset(startTime);
+      // Health follows osu!mania's rules for this map's HP, over the notes the
+      // run actually plays.
+      const runNotes = active.notes.filter((note) => note.startTime >= startTime);
+      playtestScore.reset(startTime, healthRules(runNotes, active.hpDrainRate));
       playtestEndArmedRef.current = false;
+      playtestDoneAtRef.current = null;
     },
-    [active.keyCount, active.notes, playtestScore],
+    [active.hpDrainRate, active.keyCount, active.notes, playtestScore],
   );
 
   const handlePlaytestPress = useCallback(
@@ -484,6 +502,7 @@ export function usePlaytest({
         startTime: clamped,
         autoplay: hudEditing || prev.autoplay,
         runKey: prev.runKey + 1,
+        skipTarget: hudEditing ? null : playtestSkipTarget(from, first?.startTime ?? null, rate),
       }));
       if (from >= 0) {
         seekAudio(from);
@@ -521,6 +540,27 @@ export function usePlaytest({
       setAudioPlaybackRate,
     ],
   );
+
+  /**
+   * Jumps over a long intro to the lead-in before the first note, as osu!'s
+   * skip does. Before the song's start the count-in moves forward instead.
+   */
+  const skipPlaytestIntro = useCallback(() => {
+    const pt = playtestRef.current;
+    const target = pt.skipTarget;
+    if (!pt.active || pt.ended || pt.paused || pt.countdownEndsAt !== null || target === null) return;
+    const rate = playtestTimingRef.current.rate;
+    const preRoll = playtestPreRollRef.current;
+    if (target < 0 && preRoll) {
+      preRoll.startedAt = performance.now() - (target - preRoll.from) / rate;
+      armPlaytestPreRoll();
+    } else {
+      clearPlaytestPreRoll();
+      seekAudio(Math.max(0, target));
+      playAudio();
+    }
+    setPlaytest((prev) => (prev.active ? { ...prev, skipTarget: null } : prev));
+  }, [armPlaytestPreRoll, clearPlaytestPreRoll, playAudio, playtestRef, seekAudio, setPlaytest]);
 
   const restartPlaytest = useCallback(() => {
     const current = playtestRef.current;
@@ -671,6 +711,7 @@ export function usePlaytest({
     usePlaytestInput({
       active: playtest.active && !playtest.hudEditing && playtest.countdownEndsAt === null,
       paused: playtest.paused,
+      ended: playtest.ended,
       keyCount: active.keyCount,
       keybinds: playtestSettings.keybinds,
       quickRestartCode: playtestSettings.quickRestartKey,
@@ -764,6 +805,19 @@ export function usePlaytest({
       }
       const engine = playtestEngineRef.current;
       if (engine) playtestScore.apply(engine.update(time));
+      // Once every note is judged there is nothing left to play: the run ends
+      // a moment later instead of waiting out the rest of the song, as osu!
+      // goes to its results. The HUD editor loops the map instead.
+      if (engine && !playtestRef.current.hudEditing && engine.finished()) {
+        const now = performance.now();
+        if (playtestDoneAtRef.current === null) playtestDoneAtRef.current = now;
+        else if (now - playtestDoneAtRef.current >= RESULTS_DELAY_MS) {
+          clearPlaytestPreRoll();
+          audio.pause();
+          setPlaytest((prev) => ({ ...prev, ended: true, skipTarget: null }));
+          return;
+        }
+      }
       if (playtestPreRollRef.current && time < 0) return;
       const now = audio.getCurrentTime();
       if (!playtestEndArmedRef.current) {
@@ -777,12 +831,13 @@ export function usePlaytest({
         now >= audio.duration - 10
       ) {
         audio.pause();
-        setPlaytest((prev) => ({ ...prev, ended: true }));
+        setPlaytest((prev) => ({ ...prev, ended: true, skipTarget: null }));
       }
     };
     raf = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(raf);
   }, [
+    clearPlaytestPreRoll,
     playtestRef,
     setPlaytest,
     playtest.active,
@@ -819,6 +874,8 @@ export function usePlaytest({
 
   return {
     activeSkin,
+    osuLayoutActive,
+    skipPlaytestIntro,
     autoplaySummary,
     exitPlaytest,
     heldPlaytestKeys,

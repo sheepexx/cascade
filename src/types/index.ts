@@ -5,6 +5,10 @@ import {
   DEFAULT_HOLD_CONFIRM_MS,
   DEFAULT_PARALLAX_STRENGTH,
 } from "../lib/interfaceFeel";
+import type { SkinFiles } from "../lib/skin/assets";
+import type { SkinIni } from "../lib/skin/ini";
+import type { ManiaSkinAssets } from "../lib/skin/maniaAssets";
+import type { SkinTextureStore } from "../lib/skin/textures";
 
 export type ManiaNote = {
   id: string;
@@ -426,6 +430,21 @@ export type PlaytestSettings = {
   showErrorBar: boolean;
   useSkinComboFont: boolean;
   useSkinJudgements: boolean;
+  /**
+   * osu! skin layout: with a skin in use, a run is laid out and drawn the way
+   * osu!stable draws that skin (stage position and size from skin.ini, the
+   * skin's combo, hit bursts, score and health bar, and its ranking screen at
+   * the end), instead of Cascade's centred playfield and own HUD.
+   */
+  osuLayout: boolean;
+  /**
+   * Playfield size in osu! skin layout, relative to the skin's own (1 = as
+   * osu! draws it). Columns, notes and keys scale together; the screen's own
+   * pieces (the stage bottom, the HUD) do not.
+   */
+  skinScale: number;
+  /** Moved or resized skin HUD pieces in osu! skin layout (combo, hit burst, score). */
+  skinHud: Partial<Record<HudElementId, HudPlacement>>;
   keybinds: Record<number, string[]>;
   quickRestartKey: string;
   showNpsGraph: boolean;
@@ -538,6 +557,10 @@ export type AppSettings = {
   /** Default-skin notes use a palette that stays distinct for colour blindness. */
   /** The glow under a column as a note is hit. Some skins draw their own. */
   hitLight: boolean;
+  /** The skin's art beside the stage (StageLeft, StageRight). */
+  skinStageArt: boolean;
+  /** The skin's stage bottom, which skins often use as a lane cover. */
+  skinLaneCover: boolean;
   colourblindLanes: boolean;
   /** Editor notes take the colour of the beat divisor they sit on. */
   snapColouredNotes: boolean;
@@ -585,97 +608,24 @@ export type AppSettings = {
   editorKeybinds: Record<string, string>;
 };
 
-export type ManiaColumnSkin = {
-  /**
-   * skin.ini's `ColourN`, which osu! paints behind the column as a solid box
-   * — not a note tint. Skins overwhelmingly set it to black so the stage
-   * reads dark, so using it to colour notes would hide them. Notes a skin
-   * gives no image for fall back to the editor's own lane colours instead.
-   *
-   * Never null once a skin is loaded: osu! falls back to opaque black, and a
-   * lot of skin art counts on that. Hold bodies in particular are routinely
-   * drawn on opaque black padding, which reads as a black box over anything
-   * but a black column.
-   */
-  columnBackground: string;
-  /**
-   * `ColumnWidth` for this column in osu!'s own units — skin.ini's value
-   * times the 1.6 that maps stable's 480-tall space onto lazer's 768-tall
-   * one. The editor sizes lanes itself, so this is only a scale reference: it
-   * says how wide the art was drawn to sit, which is what turns osu!'s
-   * unit-space hold body into pixels.
-   */
-  columnWidth: number;
-  noteUrl: string | null;
-  holdHeadUrl: string | null;
-  holdBodyUrl: string | null;
-  holdTailUrl: string | null;
-  keyUrl: string | null;
-  keyDownUrl: string | null;
-  /**
-   * Whether skin.ini's `NoteBodyStyle` is 0, the one value that stretches a
-   * single copy of the body over the whole hold.
-   *
-   * It is a boolean because osu! treats it as one. `LegacyNoteBodyStyle` has
-   * no `Repeat = 1` member at all — the wiki lists one, the source does not
-   * — so 1 parses to an undefined enum value, and `LegacyBodyPiece` switches
-   * on `Stretch` alone, leaving 1, 2, 3, 4 and unset to share the default
-   * branch.
-   */
-  bodyStretch: boolean;
-  /**
-   * Multiplier on the aspect-preserved note height. osu! sizes note height
-   * from `WidthForNoteHeightScale`, or from the narrowest column when the skin
-   * does not say, so a skin with wide columns keeps its notes squat instead of
-   * scaling them up with the lane.
-   */
-  noteHeightScale: number;
-};
-
 /**
- * The frame osu! draws around the columns. Plenty of skins put all their
- * character here and leave the notes to osu!'s defaults, so a skin that looks
- * distinctive in osu! reads as plain without it.
+ * One key count of a skin, ready to draw: its skin.ini settings with osu!'s
+ * defaults filled in and every image resolved with osu!'s lookup rules (see
+ * lib/skin/maniaAssets). Images decode on first use through `textures`.
  */
-/**
- * One piece of stage art, with how many of osu!'s units a pixel of it covers.
- *
- * Stage pieces are the only skin art osu! draws at its own size rather than
- * fitting to something, so the `@2x` convention matters here: a doubled image
- * is the same size on the stage, drawn at twice the detail, which is a scale
- * of 0.5. Everywhere else the art is scaled to a column and the distinction
- * cancels out.
- */
-export type ManiaStagePiece = {
-  url: string;
-  scale: number;
-};
-
-export type ManiaStageSkin = {
-  left: ManiaStagePiece | null;
-  right: ManiaStagePiece | null;
-  bottom: ManiaStagePiece | null;
-  hint: ManiaStagePiece | null;
-};
-
 export type ManiaKeymodeSkin = {
   keys: number;
-  columns: ManiaColumnSkin[];
-  stage: ManiaStageSkin;
   /**
    * Whether skin.ini has a [Mania] block for this key count. osu! draws an
    * undeclared keymode from the skin's shared mania-note art all the same, so
-   * the editor builds those too — but only a declared one is a layout the
+   * the editor builds those too, but only a declared one is a layout the
    * author actually designed, which is what the skin picker lists.
    */
   declared: boolean;
-};
-
-export type SkinJudgementAsset = "max" | "300" | "200" | "100" | "50" | "miss";
-
-export type SkinUiAssets = {
-  comboNumbers: Partial<Record<string, string>>;
-  judgementImages: Partial<Record<SkinJudgementAsset, string>>;
+  assets: ManiaSkinAssets;
+  files: SkinFiles;
+  textures: SkinTextureStore;
+  skinName: string;
 };
 
 export type LoadedSkin = {
@@ -683,10 +633,15 @@ export type LoadedSkin = {
   author: string;
   fileName: string;
   blob: Blob;
+  /** skin.ini `Version`, as a number (latest is 2.7). */
+  version: number;
+  ini: SkinIni;
+  files: SkinFiles;
+  textures: SkinTextureStore;
   keymodes: Record<number, ManiaKeymodeSkin>;
   hitsounds: Record<string, Blob>;
-  ui: SkinUiAssets;
-  objectUrls: string[];
+  /** Releases decoded images and object URLs. Safe to call twice. */
+  dispose(): void;
 };
 
 export const DEFAULT_APP_SETTINGS: AppSettings = {
@@ -725,6 +680,8 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
   showMapOverview: false,
   mapOverview: { mode: "fit", zoom: 48, rect: null },
   hitLight: true,
+  skinStageArt: true,
+  skinLaneCover: true,
   colourblindLanes: false,
   snapColouredNotes: false,
   moveNotesWithTiming: false,
@@ -769,6 +726,9 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
     showErrorBar: true,
     useSkinComboFont: true,
     useSkinJudgements: true,
+    osuLayout: true,
+    skinScale: 1,
+    skinHud: {},
     keybinds: {},
     quickRestartKey: "Backquote",
     showNpsGraph: true,
