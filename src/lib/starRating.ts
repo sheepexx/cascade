@@ -46,7 +46,93 @@ function starRatingOf(
   keyCount: number,
   clockRate: number,
 ): number {
-  if (notes.length < 2 || keyCount <= 0) return 0;
+  const strain = strainPeaks(notes, keyCount, clockRate);
+  return strain ? ratingOf(strain.peaks) : 0;
+}
+
+/** osu!'s weighting: the hardest section counts in full, each next one 0.9 times the last. */
+function ratingOf(peaks: number[]): number {
+  let difficulty = 0;
+  let weight = 1;
+  for (const peak of peaks.filter((p) => p > 0).sort((a, b) => b - a)) {
+    difficulty += peak * weight;
+    weight *= DECAY_WEIGHT;
+  }
+  return difficulty * DIFFICULTY_MULTIPLIER;
+}
+
+/** The weights sum to this over a long map, so a section's peak times it is a rating. */
+const SUSTAINED_WEIGHT = 1 / (1 - DECAY_WEIGHT);
+
+export type StarSection = {
+  /** The song time the section covers, in seconds. */
+  startSec: number;
+  endSec: number;
+  /** The star rating a map this hard all the way through would get. */
+  stars: number;
+  /** How much of the difficulty's star rating this section provides, 0 to 1. */
+  share: number;
+};
+
+export type StarTimeline = {
+  /** The difficulty's star rating, as computeStarRating gives it. */
+  stars: number;
+  /** osu!'s 400 ms strain sections, in time order. */
+  sections: StarSection[];
+};
+
+/**
+ * The star rating across the song: each of osu!'s strain sections as the
+ * rating it would make on its own, and how much it adds to the real one. The
+ * hardest sections count most, so the peaks are where the rating is decided.
+ */
+export function starRatingTimeline(
+  notes: ManiaNote[],
+  keyCount: number,
+  clockRate = 1,
+): StarTimeline {
+  return cachedStarTimeline(notes, keyCount, clockRate);
+}
+
+const cachedStarTimeline = memoByNotes(
+  (notes: ManiaNote[], keyCount: number, clockRate: number): StarTimeline => {
+    const strain = strainPeaks(notes, keyCount, clockRate);
+    if (!strain) return { stars: 0, sections: [] };
+    const { peaks, firstSectionEnd, rate } = strain;
+    const stars = ratingOf(peaks);
+    // Each section's weight is its rank among the peaks, hardest first.
+    const contribution = new Array<number>(peaks.length).fill(0);
+    let weight = 1;
+    for (const i of peaks
+      .map((_, index) => index)
+      .filter((index) => peaks[index] > 0)
+      .sort((a, b) => peaks[b] - peaks[a])) {
+      contribution[i] = peaks[i] * weight * DIFFICULTY_MULTIPLIER;
+      weight *= DECAY_WEIGHT;
+    }
+    const sections = peaks.map((peak, i) => {
+      const end = (firstSectionEnd + i * SECTION_LENGTH) * rate;
+      return {
+        startSec: Math.max(0, end - SECTION_LENGTH * rate) / 1000,
+        endSec: end / 1000,
+        stars: peak * DIFFICULTY_MULTIPLIER * SUSTAINED_WEIGHT,
+        share: stars > 0 ? contribution[i] / stars : 0,
+      };
+    });
+    return { stars, sections };
+  },
+);
+
+/**
+ * osu!'s strain pass: the peak strain of every 400 ms section, in
+ * rate-adjusted time. The first section ends at `firstSectionEnd`.
+ */
+function strainPeaks(
+  notes: ManiaNote[],
+  keyCount: number,
+  clockRate: number,
+): { peaks: number[]; firstSectionEnd: number; rate: number } | null {
+  if (notes.length < 2 || keyCount <= 0) return null;
   const rate = Number.isFinite(clockRate) && clockRate > 0 ? clockRate : 1;
 
   // The hit objects osu! reads from Cascade's export: whole milliseconds, in
@@ -83,6 +169,7 @@ function starRatingOf(
   const peaks: number[] = [];
   let sectionPeak = 0;
   let sectionEnd = 0;
+  let firstSectionEnd = 0;
 
   // The first object only times the second; it adds no strain of its own.
   for (let i = 1; i < objects.length; i++) {
@@ -95,6 +182,7 @@ function starRatingOf(
 
     if (i === 1) {
       sectionEnd = Math.ceil(startTime / SECTION_LENGTH) * SECTION_LENGTH;
+      firstSectionEnd = sectionEnd;
     }
     while (startTime > sectionEnd) {
       peaks.push(sectionPeak);
@@ -161,15 +249,7 @@ function starRatingOf(
     previous[column] = { start: startTime, end: endTime };
   }
   peaks.push(sectionPeak);
-
-  let difficulty = 0;
-  let weight = 1;
-  for (const peak of peaks.filter((p) => p > 0).sort((a, b) => b - a)) {
-    difficulty += peak * weight;
-    weight *= DECAY_WEIGHT;
-  }
-
-  return difficulty * DIFFICULTY_MULTIPLIER;
+  return { peaks, firstSectionEnd, rate };
 }
 
 /**
@@ -322,6 +402,11 @@ function colorAt(star: number): [number, number, number] {
 export function starColor(star: number): string {
   if (star <= 0.05) return "#aaaaaa";
   return rgb(colorAt(star));
+}
+
+/** starColor as red, green and blue, for blending between colours. */
+export function starColorRgb(star: number): [number, number, number] {
+  return colorAt(star);
 }
 
 export function starTextOn(star: number): string {

@@ -168,6 +168,31 @@ export class ManiaSkinRenderer {
     return noteDrawHeight(layout, this.tex(frames?.[0]));
   }
 
+  /**
+   * How far a hold's visible art reaches past its end at this layout: the
+   * body's half head (see drawHold), or the tail when that is taller and has
+   * something to show. A blank tail, like King Fish's transparent 1x1, reaches
+   * nowhere. A body tiled from its tail end starts with the texture's top
+   * rows there, so a Percy body's empty top (Kaan's) pulls it back.
+   */
+  holdReach(layout: ManiaStageLayout, column: number): number {
+    const assets = this.assets.columns[column];
+    const col = layout.columns[column];
+    if (!assets || !col) return 0;
+    let body = 0;
+    const bodyTexture = this.tex(assets.body[0]);
+    if (bodyTexture && bodyTexture.pxWidth > 0) {
+      body = this.partHeight(layout, column, "head") / 2;
+      if ((this.assets.config.noteBodyStyle[column] ?? "repeatBottom") === "repeatBottom") {
+        const rowHeight = col.width / bodyTexture.pxWidth;
+        body = Math.max(0, body - this.textures.clearRows(bodyTexture) * rowHeight);
+      }
+    }
+    const tail = this.tex(assets.tail[0]);
+    const tailH = tail && !this.textures.isBlank(tail) ? noteDrawHeight(layout, tail) : 0;
+    return Math.max(body, tailH);
+  }
+
   hasNoteArt(column: number): boolean {
     const c = this.assets.columns[column];
     return !!c && c.note.length > 0;
@@ -406,10 +431,16 @@ export class ManiaSkinRenderer {
   /**
    * A hold note: body, tail, then head on top.
    *
-   * The body runs from the head's middle to the tail's middle
-   * (DrawableHoldNote sizes it `length - head/2 + tail/2`), so it reaches half
-   * a tail past the hold's end. The tail sits beyond the end, drawn as the
-   * head turned over from skin version 2.5.
+   * The body starts at the head's middle and is exactly as long as the hold,
+   * so its far end sits half a head past the release, whatever the tail. That
+   * is osu!stable, measured on the stable screenshot in ppy/osu#35502: its
+   * 1000 ms holds at speed 8 on a 1440 px screen end 840 px from the head's
+   * middle, the distance 1000 ms scrolls, with a transparent 1x1 tail.
+   * lazer instead runs the body to the tail's middle (DrawableHoldNote), and
+   * a 1x1 tail scaled to a square puts that half a column past the release.
+   *
+   * The tail sits beyond the end, drawn as the head turned over from skin
+   * version 2.5.
    */
   drawHold(ctx: CanvasRenderingContext2D, layout: ManiaStageLayout, hold: HoldDrawState, now: number): boolean {
     const { column } = hold;
@@ -438,7 +469,7 @@ export class ManiaSkinRenderer {
       const body = this.tex(frame);
       if (body) {
         const headEnd = up ? hold.headY + headH / 2 : hold.headY - headH / 2;
-        const tailEnd = up ? hold.tailY + tailH / 2 : hold.tailY - tailH / 2;
+        const tailEnd = up ? hold.tailY + headH / 2 : hold.tailY - headH / 2;
         const length = up ? tailEnd - headEnd : headEnd - tailEnd;
         if (length > 0) {
           ctx.save();

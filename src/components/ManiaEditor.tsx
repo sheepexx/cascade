@@ -1251,7 +1251,7 @@ export function ManiaEditor(props: ManiaEditorProps) {
         NOTE_HEIGHT * (propsRef.current.noteHeightScale || 1);
       const skin = noteSkin();
       const stage = skin ? skinStage() : null;
-      const skinHeight = (part: "note" | "head" | "tail") => {
+      const skinHeight = (part: "note" | "head") => {
         if (!skin || !stage) return 0;
         const art = part === "note" ? skin.hasNoteArt(note.column) : skin.hasHoldArt(note.column);
         return art ? skin.partHeight(stage, note.column, part) : 0;
@@ -1262,9 +1262,13 @@ export function ManiaEditor(props: ManiaEditorProps) {
         const yStart = timeToY(note.startTime);
         const yEnd = timeToY(note.endTime);
         const headH = skinHeight("head") || defaultNoteHeight;
-        // A skin's tail sits past the hold's end, so the note reaches that far.
+        // A skin's hold reaches past its end by the art it draws there: half
+        // a head of body, or a tail with something to show. A transparent
+        // tail adds nothing, so it can't become an invisible box past the end.
         const tailH = skin?.hasHoldArt(note.column)
-          ? skinHeight("tail")
+          ? stage
+            ? skin.holdReach(stage, note.column)
+            : 0
           : tailReach(note.column);
         const top = up
           ? Math.min(yStart, yEnd)
@@ -3156,6 +3160,43 @@ export function ManiaEditor(props: ManiaEditorProps) {
   }));
   const closeMobilePanel = () => { if (mobilePanel === "hitsounds") setHitsoundMode(false); setMobilePanel(null); };
 
+  // The tool switch and the receptors hint float in a playfield corner; the
+  // app places them (Arrange panels), or they stack top left on their own.
+  // A read-only editor is an embedded view (a reference difficulty, or the
+  // skin dialog's preview) where there is nothing to switch between.
+  const toolsAvailable = !props.mobile && !props.playtestMode && !props.readOnly;
+  const toolSwitch = (
+    <div className="float-chip flex select-none items-center gap-0.5 p-0.5 text-xs">
+      {(["note", "hold", "select"] as const).map((mode) => (
+        <button
+          key={mode}
+          type="button"
+          aria-pressed={interactionMode === mode}
+          onClick={() => setInteractionMode(mode)}
+          className={`h-6 rounded-md px-2.5 font-medium capitalize transition ${
+            interactionMode === mode
+              ? "bg-white/[0.11] text-slate-50"
+              : "text-slate-400 hover:bg-white/[0.05] hover:text-slate-200"
+          }`}
+          title={t(TOOL_LABELS[mode].title)}
+        >
+          {t(TOOL_LABELS[mode].label)}
+        </button>
+      ))}
+      <kbd className="keycap mx-1 !h-4 !min-w-4 !px-1 !text-[9px] !text-slate-500">Q</kbd>
+    </div>
+  );
+  const receptorsAvailable = !props.hideHints && !props.playtestMode && !props.zenMode;
+  const receptorsHint = (
+    <div className="float-chip pointer-events-none flex h-7 select-none items-center gap-2 px-2.5 text-xs text-slate-300">
+      <ToggleCircleIcon
+        on={receptorsOn}
+        className={`h-3.5 w-3.5 shrink-0 transition-colors duration-200 ${receptorsOn ? "text-slate-200" : "text-slate-500"}`}
+      />
+      {receptorsOn ? t("editor.receptorsOn") : t("editor.receptorsOff")}
+    </div>
+  );
+
   return (
     <div
       ref={wrapRef}
@@ -3245,50 +3286,34 @@ export function ManiaEditor(props: ManiaEditorProps) {
         </div>
       )}
 
-      {/* A read-only editor is an embedded view — a reference difficulty, or
-          the skin dialog's preview — where there is nothing to switch between. */}
-      {/* Zen mode drops the receptor label below, so this moves up into its place. */}
-      {!props.mobile && !props.playtestMode && !props.readOnly && (
-        <div
-          className={`float-chip absolute left-3 z-20 flex select-none items-center gap-0.5 p-0.5 text-xs transition-[top] duration-150 ${
-            props.zenMode
-              ? "top-[calc(0.75rem+var(--hud-top-left,0px))]"
-              : "top-[calc(2.75rem+var(--hud-top-left,0px))]"
-          }`}
-        >
-          {(["note", "hold", "select"] as const).map((mode) => (
-            <button
-              key={mode}
-              type="button"
-              aria-pressed={interactionMode === mode}
-              onClick={() => setInteractionMode(mode)}
-              className={`h-6 rounded-md px-2.5 font-medium capitalize transition ${
-                interactionMode === mode
-                  ? "bg-white/[0.11] text-slate-50"
-                  : "text-slate-400 hover:bg-white/[0.05] hover:text-slate-200"
+      {props.renderCorner ? (
+        <>
+          {props.renderCorner("receptors", receptorsHint, receptorsAvailable)}
+          {props.renderCorner("tools", toolSwitch, toolsAvailable)}
+        </>
+      ) : (
+        <>
+          {/* Zen mode drops the receptors hint, so the switch moves up into its place. */}
+          {toolsAvailable && (
+            <div
+              className={`absolute left-3 z-20 transition-[top] duration-150 ${
+                props.zenMode ? "top-3" : "top-11"
               }`}
-              title={t(TOOL_LABELS[mode].title)}
             >
-              {t(TOOL_LABELS[mode].label)}
-            </button>
-          ))}
-          <kbd className="keycap mx-1 !h-4 !min-w-4 !px-1 !text-[9px] !text-slate-500">Q</kbd>
-        </div>
-      )}
-
-      {!props.hideHints && !props.playtestMode && (
-        <div
-          aria-hidden={props.zenMode || undefined}
-          className={`float-chip pointer-events-none absolute left-3 top-[calc(0.75rem+var(--hud-top-left,0px))] flex h-7 select-none items-center gap-2 px-2.5 text-xs text-slate-300 transition-[opacity,transform,top] duration-150 ${
-            props.zenMode ? "-translate-y-1 opacity-0" : ""
-          }`}
-        >
-          <ToggleCircleIcon
-            on={receptorsOn}
-            className={`h-3.5 w-3.5 shrink-0 transition-colors duration-200 ${receptorsOn ? "text-slate-200" : "text-slate-500"}`}
-          />
-          {receptorsOn ? t("editor.receptorsOn") : t("editor.receptorsOff")}
-        </div>
+              {toolSwitch}
+            </div>
+          )}
+          {!props.hideHints && !props.playtestMode && (
+            <div
+              aria-hidden={props.zenMode || undefined}
+              className={`pointer-events-none absolute left-3 top-3 transition-[opacity,transform] duration-150 ${
+                props.zenMode ? "-translate-y-1 opacity-0" : ""
+              }`}
+            >
+              {receptorsHint}
+            </div>
+          )}
+        </>
       )}
 
       <EditorPanel mobile={props.mobile} open={mobilePanel === "selection"} title={t("mobile.selectionActions")} onClose={closeMobilePanel}>

@@ -11,6 +11,14 @@ import {
   sameDockLayout,
   nearestCorner,
   cornerRect,
+  CORNER_WIDGETS,
+  DEFAULT_CORNER_LAYOUT,
+  locateCornerWidget,
+  moveCornerWidget,
+  normalizeCornerLayout,
+  sameCornerLayout,
+  stackIndexAt,
+  stackRects,
   type DockOrientation,
   type DockPanelId,
   type DockSize,
@@ -155,5 +163,63 @@ describe("corners", () => {
   it("tucks a widget into a corner", () => {
     expect(cornerRect(area, "bottom-right", { w: 200, h: 40 })).toEqual({ x: 688, y: 598, w: 200, h: 40 });
     expect(cornerRect(area, "top-left", { w: 200, h: 40 })).toEqual({ x: 112, y: 62, w: 200, h: 40 });
+  });
+});
+
+describe("corner widgets", () => {
+  it("defaults to the receptors hint over the tool switch, and speed and pp bottom right", () => {
+    expect(normalizeCornerLayout(undefined)).toEqual(DEFAULT_CORNER_LAYOUT);
+  });
+
+  it("keeps the corner the old ppCorner setting chose, above the others as it was", () => {
+    const layout = normalizeCornerLayout(undefined, "top-left");
+    expect(layout["top-left"]).toEqual(["pp", "receptors", "tools"]);
+    expect(layout["bottom-right"]).toEqual([]);
+  });
+
+  it("puts every widget in exactly once, dropping strangers and repeats", () => {
+    const layout = normalizeCornerLayout({
+      "top-right": ["tools", "pp", "tools", "clock"],
+      "bottom-left": "receptors",
+    });
+    expect(layout["top-right"]).toEqual(["tools", "pp"]);
+    expect(layout["top-left"]).toEqual(["receptors"]);
+    expect(Object.values(layout).flat().sort()).toEqual([...CORNER_WIDGETS].sort());
+  });
+
+  it("moves a widget to another corner or another place in its own", () => {
+    const moved = moveCornerWidget(DEFAULT_CORNER_LAYOUT, "tools", "bottom-right", 0);
+    expect(moved["top-left"]).toEqual(["receptors"]);
+    expect(moved["bottom-right"]).toEqual(["tools", "pp"]);
+    expect(locateCornerWidget(moved, "pp")).toEqual({ corner: "bottom-right", index: 1 });
+    const swapped = moveCornerWidget(DEFAULT_CORNER_LAYOUT, "tools", "top-left", 0);
+    expect(swapped["top-left"]).toEqual(["tools", "receptors"]);
+    expect(sameCornerLayout(moveCornerWidget(DEFAULT_CORNER_LAYOUT, "pp", "bottom-right", 5), DEFAULT_CORNER_LAYOUT)).toBe(true);
+  });
+
+  it("stacks widgets down from a top corner and up from a bottom one, hugging the side", () => {
+    const sizes = [
+      { w: 100, h: 20 },
+      { w: 60, h: 30 },
+    ];
+    expect(stackRects({ x: 10, y: 10 }, "top-left", sizes, 4)).toEqual([
+      { x: 10, y: 10, w: 100, h: 20 },
+      { x: 10, y: 34, w: 60, h: 30 },
+    ]);
+    expect(stackRects({ x: 500, y: 300 }, "bottom-right", sizes, 4)).toEqual([
+      { x: 400, y: 280, w: 100, h: 20 },
+      { x: 440, y: 246, w: 60, h: 30 },
+    ]);
+  });
+
+  it("drops into a stack past the middles it has passed", () => {
+    const top = stackRects({ x: 0, y: 0 }, "top-left", [{ w: 10, h: 20 }, { w: 10, h: 20 }], 4);
+    expect(stackIndexAt("top-left", top, 5)).toBe(0);
+    expect(stackIndexAt("top-left", top, 15)).toBe(1);
+    expect(stackIndexAt("top-left", top, 100)).toBe(2);
+    const bottom = stackRects({ x: 0, y: 100 }, "bottom-left", [{ w: 10, h: 20 }, { w: 10, h: 20 }], 4);
+    expect(stackIndexAt("bottom-left", bottom, 95)).toBe(0);
+    expect(stackIndexAt("bottom-left", bottom, 85)).toBe(1);
+    expect(stackIndexAt("bottom-left", bottom, 0)).toBe(2);
   });
 });

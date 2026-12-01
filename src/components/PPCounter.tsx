@@ -1,22 +1,12 @@
-import { useDeferredValue, useLayoutEffect, useMemo, useRef } from "react";
+import { useDeferredValue, useMemo, useRef } from "react";
 import type { ManiaNote } from "../types";
 import { computeStarRating } from "../lib/starRating";
 import { maniaMaxPP } from "../lib/performance";
 import { useT } from "../lib/i18n";
-import type { DockCorner } from "../lib/editorDock";
-import { reduceMotion } from "../lib/performanceMode";
 import { RollingNumber } from "./ui/RollingNumber";
 import { useSlidingPlate } from "./ui/useSlidingPlate";
 
 const PLAYBACK_RATES = [0.25, 0.5, 0.75, 1] as const;
-
-/** Where each corner puts the chips, inside the playfield area. */
-const CORNER_CLASS: Record<DockCorner, string> = {
-  "top-left": "left-3 top-3",
-  "top-right": "right-3 top-3",
-  "bottom-left": "bottom-3 left-3",
-  "bottom-right": "bottom-3 right-3",
-};
 
 type Props = {
   embedded?: boolean;
@@ -24,9 +14,12 @@ type Props = {
   keyCount: number;
   playbackRate: number;
   onPlaybackRateChange: (rate: number) => void;
-  /** The playfield corner it sits in (Appearance → Arrange panels). */
-  corner?: DockCorner;
 };
+
+/**
+ * The playback speed presets and the max pp, as chips. In the editor it sits
+ * in a playfield corner (CornerStacks places it); embedded, it wraps in a panel.
+ */
 
 export function PPCounter({
   embedded,
@@ -34,7 +27,6 @@ export function PPCounter({
   keyCount,
   playbackRate,
   onPlaybackRateChange,
-  corner = "bottom-right",
 }: Props) {
   const t = useT();
   // Trails an edit by a render, so placing a note on a huge map is not held
@@ -53,31 +45,9 @@ export function PPCounter({
     activeRate === undefined ? null : `[data-rate="${activeRate}"]`,
   );
 
-  // Moving to another corner, the chips glide over from where they were.
-  const rootRef = useRef<HTMLDivElement | null>(null);
-  const lastRect = useRef<DOMRect | null>(null);
-  useLayoutEffect(() => {
-    const el = rootRef.current;
-    const previous = lastRect.current;
-    if (!el || !previous || embedded || reduceMotion()) return;
-    const next = el.getBoundingClientRect();
-    const dx = previous.left - next.left;
-    const dy = previous.top - next.top;
-    if (Math.abs(dx) < 1 && Math.abs(dy) < 1) return;
-    el.animate(
-      [{ transform: `translate(${dx}px, ${dy}px)` }, { transform: "translate(0, 0)" }],
-      { duration: 320, easing: "cubic-bezier(0.16, 1, 0.3, 1)" },
-    );
-  }, [corner, embedded]);
-  useLayoutEffect(() => {
-    if (rootRef.current) lastRect.current = rootRef.current.getBoundingClientRect();
-  });
-
   return (
     <div
-      ref={rootRef}
-      data-corner-widget={embedded ? undefined : "pp"}
-      className={`${embedded ? "flex flex-wrap" : `absolute flex ${CORNER_CLASS[corner]}`} select-none items-stretch gap-1.5 transition-opacity duration-300`}
+      className={`${embedded ? "flex-wrap" : ""} flex select-none items-stretch gap-1.5 transition-opacity duration-300`}
     >
       <div className="float-chip flex items-center gap-2 py-1 pl-2.5 pr-1">
         <span className="text-2xs font-medium text-slate-400">{t("pp.speed")}</span>

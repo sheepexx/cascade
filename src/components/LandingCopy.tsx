@@ -56,11 +56,77 @@ function LandingText({ text }: { text: string }) {
   );
 }
 
+/** The tour of the editor on sheepex.org, with clips, every feature and a comparison. */
+const DISCOVER_URL = "https://sheepex.org/cascade/";
+
+/**
+ * The first thing under the menu: a still of the editor and a way to the
+ * full tour, for anyone deciding whether Cascade is for them.
+ */
+function DiscoverCascade() {
+  const { t } = useLocale();
+  return (
+    <section
+      aria-label={t("landing.discoverCta")}
+      className="mx-auto grid w-full max-w-4xl items-center gap-7 px-5 pt-10 sm:grid-cols-[minmax(0,1.15fr)_minmax(0,1fr)] sm:gap-10"
+    >
+      <a
+        href={DISCOVER_URL}
+        target="_blank"
+        rel="noopener"
+        tabIndex={-1}
+        aria-hidden
+        className="group block overflow-hidden rounded-xl shadow-[0_18px_48px_-12px_rgb(0_0_0/0.72)] ring-1 ring-white/10"
+      >
+        <picture>
+          <source
+            type="image/avif"
+            srcSet="/shots/discover-960.avif 960w, /shots/discover-1440.avif 1440w"
+            sizes="(min-width: 640px) 470px, 92vw"
+          />
+          <source
+            type="image/webp"
+            srcSet="/shots/discover-960.webp 960w, /shots/discover-1440.webp 1440w"
+            sizes="(min-width: 640px) 470px, 92vw"
+          />
+          <img
+            src="/shots/discover-960.webp"
+            alt=""
+            width={960}
+            height={600}
+            loading="lazy"
+            decoding="async"
+            className="block h-auto w-full transition-transform duration-500 ease-[var(--ease-emphasized)] group-hover:scale-[1.02] motion-reduce:transition-none"
+          />
+        </picture>
+      </a>
+      <div className="text-left">
+        <p className="font-display text-2xl font-bold leading-tight text-slate-50">
+          {t("landing.discoverTitle")}
+        </p>
+        <p className="mt-2 text-sm leading-relaxed text-slate-400">{t("landing.discoverText")}</p>
+        <a
+          href={DISCOVER_URL}
+          target="_blank"
+          rel="noopener"
+          className="mt-5 inline-flex items-center gap-2 rounded-lg bg-accent px-4 py-2.5 text-sm font-semibold text-white shadow-lg shadow-black/20 transition hover:bg-accent-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/60 focus-visible:ring-offset-2 focus-visible:ring-offset-ink-900"
+        >
+          {t("landing.discoverCta")}
+          <svg viewBox="0 0 20 20" aria-hidden className="h-4 w-4" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+            <path d="M4 10h11M11 5.5 15.5 10 11 14.5" />
+          </svg>
+        </a>
+      </div>
+    </section>
+  );
+}
+
 export function LandingCopy() {
   const { locale, t } = useLocale();
   const docsHref = localePath(locale, "/docs");
   return (
     <>
+      <DiscoverCascade />
       <div className="flex flex-wrap items-center justify-center gap-x-4 gap-y-1 px-5 pt-8 text-xs text-slate-500">
         <p>
           {t("empty.madeBy")}{" "}

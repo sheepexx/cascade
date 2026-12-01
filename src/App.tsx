@@ -47,12 +47,14 @@ import { useAccountSettingsSync } from "./app/useAccountSettingsSync";
 import {
   Suspense,
   useCallback,
+  useDeferredValue,
   useEffect,
   useLayoutEffect,
   useMemo,
   useRef,
   useState,
   type CSSProperties,
+  type ReactNode,
 } from "react";
 import { BackgroundScopeModal } from "./components/menus/BackgroundScopeModal";
 import { ExportValidationModal } from "./components/menus/ExportValidationModal";
@@ -156,7 +158,7 @@ import type { Comment } from "./lib/comments";
 import type { AiModFileFacts } from "./lib/aimodFiles";
 import type { SampleFile } from "./lib/mapSamples";
 import type { PatternNote } from "./lib/patterns";
-import { computeStarRating } from "./lib/starRating";
+import { computeStarRating, starRatingTimeline } from "./lib/starRating";
 import { type AccessRole } from "./lib/collab";
 import { type ValidationResult } from "./lib/validation";
 import { Button, Field, NumberInput } from "./components/ui/Controls";
@@ -187,7 +189,23 @@ import { usePwa } from "./hooks/usePwa";
 import { LandingCopy } from "./components/LandingCopy";
 import { DockFrame, type DockCornerSpec, type DockPanelSpec } from "./components/dock/DockFrame";
 import { DockPanelIcon } from "./components/dock/dockIcons";
-import { DEFAULT_DOCK_LAYOUT, sameDockLayout, type DockEdge } from "./lib/editorDock";
+import {
+  DEFAULT_CORNER_LAYOUT,
+  DEFAULT_DOCK_LAYOUT,
+  DOCK_CORNERS,
+  locateCornerWidget,
+  moveCornerWidget,
+  sameCornerLayout,
+  sameDockLayout,
+  type CornerWidgetId,
+  type DockEdge,
+} from "./lib/editorDock";
+import {
+  CornerStacks,
+  CornerWidget,
+  type CornerHeights,
+  type CornerSlots,
+} from "./components/dock/CornerStacks";
 import { applyTheme } from "./lib/theme";
 import { openConversation } from "./lib/social";
 import { InviteNotifications } from "./components/InviteNotifications";
@@ -998,6 +1016,35 @@ export default function App() {
     active.notes,
     active.keyCount,
     appSettings.showSkillsetGraph,
+  );
+  // The playfield's corner stacks (CornerStacks), and how tall each has grown.
+  const [cornerSlots, setCornerSlots] = useState<CornerSlots | null>(null);
+  const [cornerHeights, setCornerHeights] = useState<CornerHeights>({
+    "top-left": 0,
+    "top-right": 0,
+    "bottom-left": 0,
+    "bottom-right": 0,
+  });
+  const onCornerHeights = useCallback(
+    (heights: CornerHeights) =>
+      setCornerHeights((prev) =>
+        DOCK_CORNERS.every((corner) => prev[corner] === heights[corner]) ? prev : heights,
+      ),
+    [],
+  );
+  const setSkillsetGraphMode = useCallback(
+    (mode: "msd" | "stars") =>
+      setAppSettings((s) => ({ ...s, skillsetGraphMode: mode, skillsetGraphSwapSeen: true })),
+    [setAppSettings],
+  );
+  // The star rating graph follows edits a beat behind, so typing stays instant on big maps.
+  const starGraphNotes = useDeferredValue(active.notes);
+  const starTimeline = useMemo(
+    () =>
+      appSettings.showSkillsetGraph
+        ? starRatingTimeline(starGraphNotes, active.keyCount)
+        : null,
+    [appSettings.showSkillsetGraph, starGraphNotes, active.keyCount],
   );
 
   const [autoTimeOpen, setAutoTimeOpen] = useState(false);
@@ -3197,13 +3244,62 @@ export default function App() {
         undo={undo}
       />
   );
-  const ppShown =
-    !!audioFile &&
-    hasProject &&
-    appSettings.showPpCounter &&
-    !zenMode &&
-    !phoneViewport &&
-    !playtest.active;
+  // Where the editor's panels go is the user's (Appearance → Arrange panels);
+  // what each one needs is described further down.
+  const arrangingPanels = panelsArranging && hasProject && !playtest.active;
+
+  // The small widgets in the playfield's corners. Each has its own switch; while
+  // arranging, a switched-off one still holds its place, invisibly, so its tile
+  // has somewhere to sit.
+  const cornerSwitch: Record<CornerWidgetId, boolean> = {
+    pp: appSettings.showPpCounter,
+    receptors: appSettings.showReceptorsChip,
+    tools: appSettings.showToolSwitcher,
+  };
+  const ppAvailable = !!audioFile && hasProject && !zenMode && !phoneViewport && !playtest.active;
+  // Anything that could move a corner widget, so each can glide to its new place.
+  const cornerMoveKey = [
+    JSON.stringify(appSettings.editorCorners),
+    cornerSwitch.pp,
+    cornerSwitch.receptors,
+    cornerSwitch.tools,
+    ppAvailable,
+    zenMode,
+    playtest.active,
+    arrangingPanels,
+  ].join("|");
+  const renderCornerWidget = useCallback(
+    (id: CornerWidgetId, node: ReactNode, available: boolean, interactive = true) => {
+      const shown = available && cornerSwitch[id];
+      if (!shown && !arrangingPanels) return null;
+      const { corner, index } = locateCornerWidget(appSettings.editorCorners, id);
+      return (
+        <CornerWidget
+          id={id}
+          slot={cornerSlots?.[corner] ?? null}
+          order={index}
+          hidden={!shown}
+          interactive={interactive}
+          moveKey={cornerMoveKey}
+        >
+          {node}
+        </CornerWidget>
+      );
+    },
+    // cornerMoveKey covers the switches and the layout.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [cornerSlots, cornerMoveKey],
+  );
+  const renderEditorCorner = useCallback(
+    (id: "receptors" | "tools", node: ReactNode, available: boolean) =>
+      renderCornerWidget(id, node, available, id !== "receptors"),
+    [renderCornerWidget],
+  );
+  // Things that share a top corner with the widgets (the reference picker, the
+  // selection panel, the clipboard) step down past however tall they stack.
+  const cornerOffset = (corner: "top-left" | "top-right") =>
+    cornerHeights[corner] > 0 ? `calc(${cornerHeights[corner]}px + 0.75rem)` : "0px";
+
   const centerView = (
           <HudPreviewViewport
             editing={playtest.hudEditing}
@@ -3222,12 +3318,11 @@ export default function App() {
             <div className={`flex h-full w-full ${phoneViewport && referenceDiff ? "phone-comparison" : ""}`}>
             <div
               className="editor-main relative min-w-0 flex-1"
-              // The editor's own corner chips step down under the speed and pp
-              // chips when those are docked to a top corner.
+              // What else sits in a top corner steps down past the corner widgets.
               style={
                 {
-                  "--hud-top-left": ppShown && appSettings.ppCorner === "top-left" ? "2.75rem" : "0px",
-                  "--hud-top-right": ppShown && appSettings.ppCorner === "top-right" ? "2.75rem" : "0px",
+                  "--hud-top-left": cornerOffset("top-left"),
+                  "--hud-top-right": cornerOffset("top-right"),
                 } as CSSProperties
               }
             >
@@ -3334,6 +3429,7 @@ export default function App() {
                 onToggleWaveformOverlay={toggleWaveformOverlay}
                 missWindowMs={playtestWindows.hit50}
                 hideHints={phoneViewport || playtest.active}
+                renderCorner={renderEditorCorner}
                 songEndMs={audio.duration}
                 trimStartMs={active.trimStartMs}
                 trimEndMs={active.trimEndMs}
@@ -3393,7 +3489,7 @@ export default function App() {
               // Sits in the editor's left tool column, under the edit/select
               // switch; the selection panel moves down to make room for it
               // (see .editor-main in index.css).
-              <div className="reference-picker float-chip absolute left-3 top-[calc(5.25rem+var(--hud-top-left,0px))] z-30 p-0.5 transition-[top] duration-300 ease-[var(--ease-emphasized)]">
+              <div className="reference-picker float-chip absolute left-3 top-[calc(0.75rem+var(--hud-top-left,0px))] z-30 p-0.5 transition-[top] duration-300 ease-[var(--ease-emphasized)]">
                 <Menu
                   className="!h-6 !px-2 !text-xs"
                   label={
@@ -3580,15 +3676,18 @@ export default function App() {
             )}
             {hasProject && (phoneViewport || coarsePointer) && playtest.active && !playtest.hudEditing && <PhonePlaytestControls tablet={!phoneViewport} keyCount={active.keyCount} paused={playtest.paused} ended={playtest.ended} autoplay={playtest.autoplay} ready={playtest.countdownEndsAt === null && !playtest.paused && !playtest.ended} heldKeys={heldPlaytestKeys} keys={playtestSettings.keybinds[active.keyCount] ?? []} onPause={togglePlaytestPause} onReturn={exitPlaytest} onTools={phoneViewport ? () => { if (!playtest.paused) togglePlaytestPause(); setPhoneMenuOpen(true); } : undefined} onAutoplay={toggleAutoplay} onPress={pressTouch} onRelease={releaseTouch} />}
             {askToRotate && <RotatePrompt onPlayUpright={() => setPlayUpright(true)} onBack={exitPlaytest} />}
-            {ppShown && (
-              <MemoizedPPCounter
-                notes={active.notes}
-                keyCount={active.keyCount}
-                playbackRate={audio.playbackRate}
-                onPlaybackRateChange={setAudioPlaybackRate}
-                corner={appSettings.ppCorner}
-              />
-            )}
+            {hasProject && <CornerStacks onSlots={setCornerSlots} onHeights={onCornerHeights} />}
+            {hasProject &&
+              renderCornerWidget(
+                "pp",
+                <MemoizedPPCounter
+                  notes={active.notes}
+                  keyCount={active.keyCount}
+                  playbackRate={audio.playbackRate}
+                  onPlaybackRateChange={setAudioPlaybackRate}
+                />,
+                ppAvailable,
+              )}
             {cloudProjectId && authUser && (
               <CommentsSidebar
                 open={commentsOpen}
@@ -3627,25 +3726,33 @@ export default function App() {
             </>}
           </HudPreviewViewport>
   );
-  // Where the editor's panels go is the user's (Appearance → Arrange panels);
-  // what each one needs is described here.
-  const arrangingPanels = panelsArranging && hasProject && !playtest.active;
   // While arranging, a panel only reads as hidden when its own switch is off,
   // not because zen mode or an empty map has it out of the way.
   const dockChrome = showChrome || arrangingPanels;
   const dockRem = 16 * appSettings.uiScale;
   // Small widgets in the playfield's corners, picked up while arranging but
-  // only ever landing in a corner.
+  // only ever landing in a corner, stacked with whatever else is there.
+  const cornerSpec = (
+    id: CornerWidgetId,
+    label: string,
+    setting: "showPpCounter" | "showReceptorsChip" | "showToolSwitcher",
+  ): DockCornerSpec => ({
+    id,
+    label,
+    icon: <DockPanelIcon id={id} />,
+    ...locateCornerWidget(appSettings.editorCorners, id),
+    visible: cornerSwitch[id],
+    onToggleVisible: (visible) => setAppSettings((s) => ({ ...s, [setting]: visible })),
+    onMove: (corner, index) =>
+      setAppSettings((s) => ({
+        ...s,
+        editorCorners: moveCornerWidget(s.editorCorners, id, corner, index),
+      })),
+  });
   const dockCorners: DockCornerSpec[] = [
-    {
-      id: "pp",
-      label: t("dock.speedPp"),
-      icon: <DockPanelIcon id="pp" />,
-      corner: appSettings.ppCorner,
-      visible: appSettings.showPpCounter,
-      onToggleVisible: (visible) => setAppSettings((s) => ({ ...s, showPpCounter: visible })),
-      onCorner: (ppCorner) => setAppSettings((s) => ({ ...s, ppCorner })),
-    },
+    cornerSpec("pp", t("dock.speedPp"), "showPpCounter"),
+    cornerSpec("receptors", t("dock.receptors"), "showReceptorsChip"),
+    cornerSpec("tools", t("dock.tools"), "showToolSwitcher"),
   ];
   const dockPanels: DockPanelSpec[] = [
     {
@@ -3795,6 +3902,10 @@ export default function App() {
           keyCount={active.keyCount}
           supported={msdSupportsKeyCount(active.keyCount)}
           onSeek={seekAudio}
+          mode={appSettings.skillsetGraphMode}
+          onModeChange={setSkillsetGraphMode}
+          stars={starTimeline}
+          swapHint={!appSettings.skillsetGraphSwapSeen}
         />
       ),
     },
@@ -3937,9 +4048,16 @@ export default function App() {
           onLayout={(editorLayout) => setAppSettings((s) => ({ ...s, editorLayout }))}
           onArrangeDone={() => setPanelsArranging(false)}
           onArrangeReset={() =>
-            setAppSettings((s) => ({ ...s, editorLayout: DEFAULT_DOCK_LAYOUT }))
+            setAppSettings((s) => ({
+              ...s,
+              editorLayout: DEFAULT_DOCK_LAYOUT,
+              editorCorners: DEFAULT_CORNER_LAYOUT,
+            }))
           }
-          canReset={!sameDockLayout(appSettings.editorLayout, DEFAULT_DOCK_LAYOUT)}
+          canReset={
+            !sameDockLayout(appSettings.editorLayout, DEFAULT_DOCK_LAYOUT) ||
+            !sameCornerLayout(appSettings.editorCorners, DEFAULT_CORNER_LAYOUT)
+          }
           corners={dockCorners}
         />
       )}
@@ -3950,7 +4068,7 @@ export default function App() {
         {phonePanel === "difficulties" ? <div className="phone-difficulty-browser h-[65dvh]">{phoneDifficultyBrowser}</div> : phonePanel === "statistics" ? <div className="phone-statistics flex flex-col gap-5">
           <MemoizedPPCounter embedded notes={active.notes} keyCount={active.keyCount} playbackRate={audio.playbackRate} onPlaybackRateChange={setAudioPlaybackRate} />
           <div className="phone-difficulty-browser h-[55dvh]">{phoneDifficultyBrowser}</div>
-          <SkillsetGraph open collapsed={false} onToggleCollapsed={toggleSkillsetGraphCollapsed} points={skillsetTimeline} duration={audio.duration} keyCount={active.keyCount} supported={msdSupportsKeyCount(active.keyCount)} onSeek={seekAudio} />
+          <SkillsetGraph open collapsed={false} onToggleCollapsed={toggleSkillsetGraphCollapsed} points={skillsetTimeline} duration={audio.duration} keyCount={active.keyCount} supported={msdSupportsKeyCount(active.keyCount)} onSeek={seekAudio} mode={appSettings.skillsetGraphMode} onModeChange={setSkillsetGraphMode} stars={starTimeline} swapHint={!appSettings.skillsetGraphSwapSeen} />
         </div> : <div className="phone-full-timeline flex flex-col gap-5">
           <p className="text-sm text-slate-400">{t("mobile.timelineHelp")}</p>
           {fullTimeline}
@@ -4223,6 +4341,14 @@ export default function App() {
           showPpCounter={appSettings.showPpCounter}
           onShowPpCounter={(v) =>
             setAppSettings((s) => ({ ...s, showPpCounter: v }))
+          }
+          showReceptorsChip={appSettings.showReceptorsChip}
+          onShowReceptorsChip={(v) =>
+            setAppSettings((s) => ({ ...s, showReceptorsChip: v }))
+          }
+          showToolSwitcher={appSettings.showToolSwitcher}
+          onShowToolSwitcher={(v) =>
+            setAppSettings((s) => ({ ...s, showToolSwitcher: v }))
           }
           showPatternTools={appSettings.showPatternTools}
           onShowPatternTools={(v) =>

@@ -57,15 +57,56 @@ function closeSource(source: CanvasImageSource): void {
   if (typeof ImageBitmap !== "undefined" && source instanceof ImageBitmap) source.close();
 }
 
+/**
+ * How many rows at the top of a texture are fully transparent, as far as it
+ * was read, or null when its pixels cannot be read. A blank image gives its
+ * whole height. Swappable for tests, whose stand-in bitmaps carry no pixels.
+ */
+export type ClearRowsProbe = (texture: SkinTexture) => number | null;
+
+/** The most pixels read from one texture when looking for its first visible row. */
+const PROBE_MAX_PIXELS = 1 << 20;
+
+/** Reads the texture's alpha back from a canvas, from the top of its first strip. */
+export const canvasClearRowsProbe: ClearRowsProbe = (texture) => {
+  const strip = texture.strips[0];
+  const width = texture.pxWidth;
+  if (!strip || width <= 0) return null;
+  const rows = Math.min(strip.height, Math.floor(PROBE_MAX_PIXELS / width));
+  if (rows <= 0) return null;
+  try {
+    let ctx: CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D | null = null;
+    if (typeof OffscreenCanvas !== "undefined") {
+      ctx = new OffscreenCanvas(width, rows).getContext("2d", { willReadFrequently: true });
+    } else if (typeof document !== "undefined") {
+      const canvas = document.createElement("canvas");
+      canvas.width = width;
+      canvas.height = rows;
+      ctx = canvas.getContext("2d", { willReadFrequently: true });
+    }
+    if (!ctx) return null;
+    ctx.drawImage(strip.source, 0, 0, width, rows, 0, 0, width, rows);
+    const data = ctx.getImageData(0, 0, width, rows).data;
+    for (let i = 3; i < data.length; i += 4) {
+      if (data[i] !== 0) return Math.floor((i - 3) / 4 / width);
+    }
+    return rows;
+  } catch {
+    return null;
+  }
+};
+
 export class SkinTextureStore {
   private readonly loaded = new Map<string, SkinTexture | null>();
   private readonly pending = new Map<string, Promise<SkinTexture | null>>();
   private readonly tints = new Map<string, CanvasImageSource>();
+  private readonly clearRowCounts = new Map<string, number>();
   private disposed = false;
 
   constructor(
     private readonly files: SkinFiles,
     private readonly decode: TextureDecoder = defaultDecoder,
+    private readonly probeClearRows: ClearRowsProbe = canvasClearRowsProbe,
   ) {}
 
   /** The texture if it has finished loading; null while loading or missing. */
@@ -166,6 +207,29 @@ export class SkinTextureStore {
     return canvas;
   }
 
+  /**
+   * Fully transparent rows at the top of a loaded texture, as far as they
+   * were read: a Percy body's empty top, or all of a blank image. Read once
+   * per image; an image that cannot be read has none.
+   */
+  clearRows(texture: SkinTexture | null): number {
+    if (!texture) return 0;
+    let rows = this.clearRowCounts.get(texture.ref.path);
+    if (rows === undefined) {
+      rows = this.probeClearRows(texture) ?? 0;
+      this.clearRowCounts.set(texture.ref.path, rows);
+    }
+    return rows;
+  }
+
+  /**
+   * Whether a loaded texture shows nothing, like the transparent 1x1 images
+   * skins use to hide an element. An image that cannot be read is visible.
+   */
+  isBlank(texture: SkinTexture | null): boolean {
+    return !!texture && this.clearRows(texture) >= texture.pxHeight;
+  }
+
   /** How many textures are decoded right now (for leak checks). */
   get size(): number {
     let n = 0;
@@ -183,6 +247,7 @@ export class SkinTextureStore {
     this.loaded.clear();
     this.pending.clear();
     this.tints.clear();
+    this.clearRowCounts.clear();
   }
 
   get isDisposed(): boolean {

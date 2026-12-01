@@ -130,6 +130,45 @@ export function WrenchIcon({ className }: IconProps) {
   );
 }
 
+const STAR =
+  "M11.525 2.295a.53.53 0 0 1 .95 0l2.31 4.679a2.123 2.123 0 0 0 1.595 1.16l5.166.756a.53.53 0 0 1 .294.904l-3.736 3.638a2.123 2.123 0 0 0-.611 1.878l.882 5.14a.53.53 0 0 1-.771.56l-4.618-2.428a2.122 2.122 0 0 0-1.973 0L6.396 21.01a.53.53 0 0 1-.77-.56l.881-5.139a2.122 2.122 0 0 0-.611-1.879L2.16 9.795a.53.53 0 0 1 .294-.906l5.165-.755a2.122 2.122 0 0 0 1.597-1.16z";
+
+/**
+ * Bars for the skillset graph, a star for the star rating graph. Swapping one
+ * for the other works like a symbol replace: the old shape shrinks away
+ * blurred while the new one springs in, the bars growing up one after another
+ * and the star turning into place. The star takes the rating's colour and
+ * the bars can take the skillsets'.
+ */
+export function GraphModeIcon({
+  mode,
+  starColour,
+  barColours,
+  className = "",
+}: IconProps & {
+  mode: "msd" | "stars";
+  starColour?: string;
+  barColours?: readonly [string, string, string];
+}) {
+  return (
+    <svg viewBox="0 0 24 24" aria-hidden="true" data-mode={mode} className={`graph-mode-icon ${className}`}>
+      <g className="graph-mode-bars" stroke="currentColor" strokeWidth={2.5} strokeLinecap="round" fill="none">
+        <path className="graph-mode-bar" d="M6 20v-6" stroke={barColours?.[0]} />
+        <path className="graph-mode-bar" d="M12 20V4" stroke={barColours?.[1]} />
+        <path className="graph-mode-bar" d="M18 20V10" stroke={barColours?.[2]} />
+      </g>
+      <path
+        className="graph-mode-star"
+        d={STAR}
+        stroke="currentColor"
+        strokeWidth={2}
+        strokeLinejoin="round"
+        fill={starColour ?? "none"}
+      />
+    </svg>
+  );
+}
+
 export function CloseIcon({ className }: IconProps) {
   return (
     <svg viewBox="0 0 24 24" aria-hidden="true" className={className}>

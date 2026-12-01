@@ -141,6 +141,8 @@ function langBar(slug, locale) {
 
 function footerLinks(slug, locale) {
   const home = `<a href="/">${UI[locale].home}</a>`;
+  // The tour of the editor on sheepex.org, for anyone deciding whether to try it.
+  const discover = `<a href="https://sheepex.org/cascade/">${UI[locale].discover}</a>`;
   const hub = `<a href="${docsHubUrl(locale)}">${UI[locale].docs}</a>`;
   const others = PAGES.filter((p) => p.slug !== slug).map(
     (p) => `<a href="${docsUrl(p.slug, locale)}">${p.content[locale].navLabel}</a>`,
@@ -149,7 +151,7 @@ function footerLinks(slug, locale) {
     (l) => `<a href="${l.href}">${l.label}</a>`,
   );
   const download = `<a href="${urlFor(DOWNLOAD_SLUG, locale)}">${DOWNLOAD[locale].navLabel}</a>`;
-  return [home, hub, ...others, ...legacy, download].join(" ·\n          ");
+  return [home, discover, hub, ...others, ...legacy, download].join(" ·\n          ");
 }
 
 function render(page, locale) {

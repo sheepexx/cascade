@@ -119,6 +119,8 @@ type Props = {
   onDiscordPresence: (mode: DiscordPresenceMode) => void;
   onSimplifyBottomTimeline: (value: boolean) => void;
   showPpCounter: boolean;
+  showReceptorsChip: boolean;
+  showToolSwitcher: boolean;
   showSkillsetGraph: boolean;
   onShowSkillsetGraph: (value: boolean) => void;
   showMapOverview: boolean;
@@ -130,6 +132,8 @@ type Props = {
   moveNotesWithTiming: boolean;
   onMoveNotesWithTiming: (value: boolean) => void;
   onShowPpCounter: (value: boolean) => void;
+  onShowReceptorsChip: (value: boolean) => void;
+  onShowToolSwitcher: (value: boolean) => void;
   showPatternTools: boolean;
   onShowPatternTools: (value: boolean) => void;
   hitsoundsEnabled: boolean;
@@ -282,6 +286,8 @@ export function AppSettingsModal({
   discordPresence,
   onDiscordPresence,
   showPpCounter,
+  showReceptorsChip,
+  showToolSwitcher,
   showSkillsetGraph,
   onShowSkillsetGraph,
   showMapOverview,
@@ -293,6 +299,8 @@ export function AppSettingsModal({
   moveNotesWithTiming,
   onMoveNotesWithTiming,
   onShowPpCounter,
+  onShowReceptorsChip,
+  onShowToolSwitcher,
   showPatternTools,
   onShowPatternTools,
   hitsoundsEnabled,
@@ -793,6 +801,18 @@ export function AppSettingsModal({
                 label={t("settings.showPpCounter")} tip={t("settings.layoutHint")} diagram="ppPanel"
                 checked={showPpCounter}
                 onChange={onShowPpCounter}
+              />
+              <SettingToggle
+                label={t("settings.showReceptorsChip")}
+                tip={t("settings.layoutHint")}
+                checked={showReceptorsChip}
+                onChange={onShowReceptorsChip}
+              />
+              <SettingToggle
+                label={t("settings.showToolSwitcher")}
+                tip={t("settings.layoutHint")}
+                checked={showToolSwitcher}
+                onChange={onShowToolSwitcher}
               />
             </SettingsSection>
 

@@ -1,5 +1,10 @@
 import type { SnapPresetId } from "../lib/snapPresets";
-import { DEFAULT_DOCK_LAYOUT, type DockCorner, type DockLayout } from "../lib/editorDock";
+import {
+  DEFAULT_CORNER_LAYOUT,
+  DEFAULT_DOCK_LAYOUT,
+  type CornerLayout,
+  type DockLayout,
+} from "../lib/editorDock";
 import { DEFAULT_THEME, type ThemeSettings } from "../lib/theme";
 import {
   DEFAULT_HOLD_CONFIRM_MS,
@@ -543,12 +548,20 @@ export type AppSettings = {
   showSkillsetGraph: boolean;
   /** The graph is folded to its header row until the user opens it. */
   skillsetGraphCollapsed: boolean;
+  /** Which the graph shows: the MSD skillsets as bars or osu!'s star rating as a line. */
+  skillsetGraphMode: "msd" | "stars";
+  /** The graph has been swapped at least once, so its swap pill stops shining. */
+  skillsetGraphSwapSeen: boolean;
   /** The active difficulty's stats (BPM, notes, LN share, NPS, columns). */
   showDifficultyInfo: boolean;
   /** Where the editor's panels sit around the playfield (Appearance). */
   editorLayout: DockLayout;
-  /** The playfield corner the speed and pp chips snap to. */
-  ppCorner: DockCorner;
+  /** Which playfield corner each small widget floats in, nearest the corner first (Arrange panels). */
+  editorCorners: CornerLayout;
+  /** The receptors hint ("Receptors on · press R") in its corner. */
+  showReceptorsChip: boolean;
+  /** The Note, Hold and Select switch in its corner. */
+  showToolSwitcher: boolean;
   /** Accent and background colours (Appearance). */
   theme: ThemeSettings;
   /** The floating overview of the whole chart. Off until the mapper turns it on. */
@@ -673,9 +686,13 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
   showPatternTools: true,
   showSkillsetGraph: true,
   skillsetGraphCollapsed: true,
+  skillsetGraphMode: "msd",
+  skillsetGraphSwapSeen: false,
   showDifficultyInfo: true,
   editorLayout: DEFAULT_DOCK_LAYOUT,
-  ppCorner: "bottom-right",
+  editorCorners: DEFAULT_CORNER_LAYOUT,
+  showReceptorsChip: true,
+  showToolSwitcher: true,
   theme: DEFAULT_THEME,
   showMapOverview: false,
   mapOverview: { mode: "fit", zoom: 48, rect: null },

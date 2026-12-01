@@ -5,7 +5,8 @@ import type { prepareNotePaste } from "../../lib/editorClipboard";
 import { type DifficultyClip, type NoteClip } from "../../lib/clipboardStore";
 import { type LaneColourScheme } from "../../lib/laneColours";
 import type { Waveform } from "../../hooks/useWaveform";
-import type { Ref } from "react";
+import type { ReactNode, Ref } from "react";
+import type { CornerWidgetId } from "../../lib/editorDock";
 import { type AudioSeekSignal, type AudioSeekTransition } from "../../lib/audioSeek";
 import type { EditorViewportChannel } from "../../lib/editorViewport";
 import type { EditorTool } from "../../lib/placementTool";
@@ -149,6 +150,12 @@ export type ManiaEditorProps = {
   onToggleWaveformOverlay?: () => void;
   missWindowMs?: number;
   hideHints?: boolean;
+  /**
+   * Places the receptors hint and the tool switch in the playfield's corners
+   * (Arrange panels). `available` is false where the editor would not show
+   * it (zen mode, playtest, a phone). Without it they sit top left.
+   */
+  renderCorner?: (id: Extract<CornerWidgetId, "receptors" | "tools">, node: ReactNode, available: boolean) => ReactNode;
   bookmarks?: number[];
   /** Length of the loaded audio in map time; bounds the playable range. */
   songEndMs?: number;

@@ -190,6 +190,8 @@ export function buildPaletteCommands({
     { key: "settings.simplifyBottomTimeline", tab: "Appearance" },
     { key: "settings.showMapOverview", tab: "Appearance", keywords: "minimap whole chart preview navigate grid" },
     { key: "settings.showPpCounter", tab: "Appearance", keywords: "speed" },
+    { key: "settings.showReceptorsChip", tab: "Appearance", keywords: "receptors hint r" },
+    { key: "settings.showToolSwitcher", tab: "Appearance", keywords: "note hold select tools q" },
     { key: "settings.showPatternTools", tab: "Editor", keywords: "presets" },
     { key: "settings.showSkillsetGraph", tab: "Appearance", keywords: "msd minacalc etterna stream jack chordjack difficulty graph" },
     { key: "settings.colourblindLanes", tab: "Appearance", keywords: "colorblind color blind colours lanes notes accessibility" },

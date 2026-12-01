@@ -29,6 +29,8 @@ import {
   DOCK_CORNERS,
   cornerRect,
   nearestCorner,
+  stackIndexAt,
+  stackRects,
   type DockCorner,
 } from "../../lib/editorDock";
 import { useT } from "../../lib/i18n";
@@ -62,17 +64,20 @@ export type DockPanelSpec = {
 
 /**
  * A small widget floating in a corner of the playfield (the speed and pp
- * chips). While arranging it is picked up like a panel but only ever lands in
- * a corner.
+ * chips, the receptors hint, the tool switch). Widgets in one corner stack
+ * away from it. While arranging each is picked up like a panel but only ever
+ * lands in a corner: at the end of its stack, or between two widgets there.
  */
 export type DockCornerSpec = {
   id: string;
   label: string;
   icon: ReactNode;
   corner: DockCorner;
+  /** Its place in the corner's stack, counting from the corner. */
+  index: number;
   visible: boolean;
   onToggleVisible?: (visible: boolean) => void;
-  onCorner: (corner: DockCorner) => void;
+  onMove: (corner: DockCorner, index: number) => void;
 };
 
 type Measured = Partial<Record<DockPanelId, Partial<Record<DockOrientation, { w: number; h: number }>>>>;
@@ -545,15 +550,25 @@ type DragState = {
 /** Until a corner widget has been seen on screen, its tile is this big. */
 const CORNER_FALLBACK = { w: 236, h: 40 };
 
-function sameSizes(
-  a: Record<string, { w: number; h: number }>,
-  b: Record<string, { w: number; h: number }>,
-): boolean {
+function sameRects(a: Record<string, DockRect>, b: Record<string, DockRect>): boolean {
   const keys = Object.keys(a);
-  return (
-    keys.length === Object.keys(b).length &&
-    keys.every((key) => b[key] && a[key].w === b[key].w && a[key].h === b[key].h)
-  );
+  return keys.length === Object.keys(b).length && keys.every((key) => b[key] && sameRect(a[key], b[key]));
+}
+
+type Point = { x: number; y: number };
+
+function samePoints(a: Partial<Record<string, Point>>, b: Partial<Record<string, Point>>): boolean {
+  return DOCK_CORNERS.every((key) => a[key]?.x === b[key]?.x && a[key]?.y === b[key]?.y);
+}
+
+/** Each corner's widget ids in stack order, nearest the corner first. */
+function cornerOrder(corners: DockCornerSpec[]): Record<DockCorner, string[]> {
+  const order = Object.fromEntries(DOCK_CORNERS.map((corner) => [corner, [] as string[]])) as Record<
+    DockCorner,
+    string[]
+  >;
+  for (const spec of [...corners].sort((a, b) => a.index - b.index)) order[spec.corner].push(spec.id);
+  return order;
 }
 
 /** Six dots: the "this can be picked up" mark on every tile. */
@@ -605,23 +620,60 @@ function ArrangeLayer({
   const [draggingCorner, setDraggingCorner] = useState<string | null>(null);
   const [drop, setDrop] = useState<DockDrop | null>(null);
   const dropRef = useRef<DockDrop | null>(null);
-  const [cornerTarget, setCornerTarget] = useState<DockCorner | null>(null);
-  const cornerTargetRef = useRef<DockCorner | null>(null);
-  const [widgetSizes, setWidgetSizes] = useState<Record<string, { w: number; h: number }>>({});
+  const [cornerDrop, setCornerDrop] = useState<{ corner: DockCorner; index: number } | null>(null);
+  const cornerDropRef = useRef<{ corner: DockCorner; index: number } | null>(null);
+  const [widgetRects, setWidgetRects] = useState<Record<string, DockRect>>({});
+  const [stackOrigins, setStackOrigins] = useState<Partial<Record<DockCorner, Point>>>({});
   const inset = 0.75 * remPx;
+  /** The space between stacked corner widgets (CornerStacks' gap-1). */
+  const stackGap = 0.25 * remPx;
   const c = geometry.center;
 
-  // Corner widgets live in the playfield; their tiles take their real size.
+  // Corner widgets live in the playfield; their tiles sit exactly over them.
+  // Positions come from offsets within their stack, so a widget still gliding
+  // to its new place is read where it will settle.
   useLayoutEffect(() => {
     const root = rootRef.current;
     if (!root) return;
-    const next: Record<string, { w: number; h: number }> = {};
+    const base = root.getBoundingClientRect();
+    const rects: Record<string, DockRect> = {};
     for (const spec of corners) {
       const el = root.querySelector<HTMLElement>(`[data-corner-widget="${spec.id}"]`);
-      if (el && el.offsetWidth > 0) next[spec.id] = { w: el.offsetWidth, h: el.offsetHeight };
+      const stack = el?.offsetParent as HTMLElement | null | undefined;
+      if (!el || !stack || el.offsetWidth === 0) continue;
+      const box = stack.getBoundingClientRect();
+      rects[spec.id] = {
+        x: box.left - base.left + el.offsetLeft,
+        y: box.top - base.top + el.offsetTop,
+        w: el.offsetWidth,
+        h: el.offsetHeight,
+      };
     }
-    setWidgetSizes((prev) => (sameSizes(prev, next) ? prev : next));
+    const origins: Partial<Record<DockCorner, Point>> = {};
+    for (const corner of DOCK_CORNERS) {
+      const stack = root.querySelector<HTMLElement>(`[data-corner-stack="${corner}"]`);
+      if (!stack) continue;
+      const box = stack.getBoundingClientRect();
+      origins[corner] = {
+        x: (corner.endsWith("left") ? box.left : box.right) - base.left,
+        y: (corner.startsWith("top") ? box.top : box.bottom) - base.top,
+      };
+    }
+    setWidgetRects((prev) => (sameRects(prev, rects) ? prev : rects));
+    setStackOrigins((prev) => (samePoints(prev, origins) ? prev : origins));
   }, [rootRef, corners, geometry]);
+
+  const order = useMemo(() => cornerOrder(corners), [corners]);
+  const sizeOfWidget = (id: string) => widgetRects[id] ?? CORNER_FALLBACK;
+  /** Where a corner's stack starts: its corner point, inset from the playfield's edges. */
+  const originOf = (corner: DockCorner): Point =>
+    stackOrigins[corner] ?? {
+      x: corner.endsWith("left") ? c.x + inset : c.x + c.w - inset,
+      y: corner.startsWith("top") ? c.y + inset : c.y + c.h - inset,
+    };
+  /** Where the widgets `ids` land stacked in `corner`. */
+  const stackedIn = (corner: DockCorner, ids: string[]) =>
+    stackRects(originOf(corner), corner, ids.map(sizeOfWidget), stackGap);
 
   const preview = useMemo(() => {
     if (!dragging || !drop) return null;
@@ -633,11 +685,11 @@ function ArrangeLayer({
   const cancel = useCallback(() => {
     drag.current = null;
     dropRef.current = null;
-    cornerTargetRef.current = null;
+    cornerDropRef.current = null;
     setDragging(null);
     setDraggingCorner(null);
     setDrop(null);
-    setCornerTarget(null);
+    setCornerDrop(null);
   }, []);
 
   useEffect(() => {
@@ -689,11 +741,14 @@ function ArrangeLayer({
     const point = local(event.clientX, event.clientY);
     placeGhost(point.x, point.y);
     if (state.kind === "corner") {
-      // Wherever it is let go, it lands in the nearest corner.
-      const target = nearestCorner(c, point.x, point.y);
-      if (target !== cornerTargetRef.current) {
-        cornerTargetRef.current = target;
-        setCornerTarget(target);
+      // It lands in the nearest corner, past the widgets there it has passed.
+      const corner = nearestCorner(c, point.x, point.y);
+      const others = order[corner].filter((id) => id !== state.id);
+      const index = stackIndexAt(corner, stackedIn(corner, others), point.y);
+      const current = cornerDropRef.current;
+      if (!current || current.corner !== corner || current.index !== index) {
+        cornerDropRef.current = { corner, index };
+        setCornerDrop({ corner, index });
       }
       return;
     }
@@ -716,8 +771,10 @@ function ArrangeLayer({
     }
     if (state.active && state.kind === "corner") {
       const spec = corners.find((s) => s.id === state.id);
-      const target = cornerTargetRef.current;
-      if (spec && target && target !== spec.corner) spec.onCorner(target);
+      const target = cornerDropRef.current;
+      if (spec && target && (target.corner !== spec.corner || target.index !== spec.index)) {
+        spec.onMove(target.corner, target.index);
+      }
     }
     cancel();
   };
@@ -751,8 +808,29 @@ function ArrangeLayer({
     const next = (
       edge === "top" || edge === "bottom" ? `${edge}-${horizontal}` : `${vertical}-${edge}`
     ) as DockCorner;
-    if (next !== spec.corner) spec.onCorner(next);
+    // To the end of that corner's stack.
+    if (next !== spec.corner) spec.onMove(next, order[next].length);
   };
+
+  // While a widget is carried, every stack shows how it would settle: the
+  // others close up behind it and open a gap where it would land.
+  const cornerPreview = useMemo(() => {
+    if (!draggingCorner || !cornerDrop) return null;
+    const rects: Record<string, DockRect> = {};
+    const ends: Partial<Record<DockCorner, DockRect>> = {};
+    for (const corner of DOCK_CORNERS) {
+      const ids = order[corner].filter((id) => id !== draggingCorner);
+      if (corner === cornerDrop.corner) ids.splice(cornerDrop.index, 0, draggingCorner);
+      else ids.push(draggingCorner);
+      const placed = stackedIn(corner, ids);
+      ids.forEach((id, i) => {
+        if (id === draggingCorner) ends[corner] = placed[i];
+        else if (corner === cornerDrop.corner || i < ids.length - 1) rects[id] = placed[i];
+      });
+    }
+    return { rects, slots: ends };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [draggingCorner, cornerDrop, order, widgetRects, stackOrigins, c, inset, stackGap]);
 
   // Lay the ghost on the pointer before its first paint.
   useLayoutEffect(() => {
@@ -833,8 +911,12 @@ function ArrangeLayer({
       })}
 
       {corners.map((spec) => {
-        const size = widgetSizes[spec.id] ?? CORNER_FALLBACK;
-        const rect = cornerRect(c, spec.corner, size, inset);
+        // The one being carried stays where it was, unseen: it holds the
+        // pointer until it is let go. The ghost and its slot show it instead.
+        const rect =
+          cornerPreview?.rects[spec.id] ??
+          widgetRects[spec.id] ??
+          cornerRect(c, spec.corner, CORNER_FALLBACK, inset);
         const hidden = !spec.visible;
         return (
           <div
@@ -900,17 +982,21 @@ function ArrangeLayer({
         </div>
       )}
 
-      {movingCorner && (
-        // The four places it can snap to; the nearest one is lit.
+      {movingCorner && cornerPreview && (
+        // Where it can go in each corner; where it would land is lit.
         <div className="dock-preview pointer-events-none absolute inset-0">
-          {DOCK_CORNERS.map((corner) => (
-            <div
-              key={corner}
-              className="dock-slot absolute"
-              data-target={cornerTarget === corner ? "" : undefined}
-              style={rectStyle(cornerRect(c, corner, widgetSizes[movingCorner.id] ?? CORNER_FALLBACK, inset))}
-            />
-          ))}
+          {DOCK_CORNERS.map((corner) => {
+            const slot = cornerPreview.slots[corner];
+            if (!slot) return null;
+            return (
+              <div
+                key={corner}
+                className="dock-slot dock-corner-slot absolute"
+                data-target={cornerDrop?.corner === corner ? "" : undefined}
+                style={rectStyle(slot)}
+              />
+            );
+          })}
         </div>
       )}
 

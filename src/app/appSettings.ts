@@ -12,7 +12,7 @@ import { normalizePlaytestKeybinds } from "../lib/playtestKeybinds";
 import { normalizeHudLayout, normalizePhoneHud } from "../lib/hudLayout";
 import { normalizePlaytestSkin, normalizeSkinScale } from "../lib/playtestSkin";
 import { normalizeMapOverviewLayout } from "../lib/mapOverview";
-import { isDockCorner, normalizeDockLayout } from "../lib/editorDock";
+import { normalizeCornerLayout, normalizeDockLayout } from "../lib/editorDock";
 import { normalizeTheme } from "../lib/theme";
 
 export function normalizeHumanize(
@@ -66,11 +66,19 @@ export function normalizeAppSettings(
       ? prefs.altWheelAction
       : DEFAULT_APP_SETTINGS.altWheelAction,
     showMapOverview: prefs?.showMapOverview === true,
+    skillsetGraphMode: prefs?.skillsetGraphMode === "stars" ? "stars" : "msd",
+    skillsetGraphSwapSeen: prefs?.skillsetGraphSwapSeen === true,
     skinStageArt: prefs?.skinStageArt !== false,
     skinLaneCover: prefs?.skinLaneCover !== false,
     mapOverview: normalizeMapOverviewLayout(prefs?.mapOverview),
     editorLayout: normalizeDockLayout(prefs?.editorLayout),
-    ppCorner: isDockCorner(prefs?.ppCorner) ? prefs.ppCorner : DEFAULT_APP_SETTINGS.ppCorner,
+    // Before the corners held several widgets, only the speed and pp chips moved.
+    editorCorners: normalizeCornerLayout(
+      prefs?.editorCorners,
+      (prefs as { ppCorner?: unknown } | null)?.ppCorner,
+    ),
+    showReceptorsChip: prefs?.showReceptorsChip !== false,
+    showToolSwitcher: prefs?.showToolSwitcher !== false,
     theme: normalizeTheme(prefs?.theme),
     playtest: {
       ...normalizePlaytestTiming(

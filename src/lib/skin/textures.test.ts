@@ -19,6 +19,31 @@ describe("SkinTextureStore", () => {
     expect(await store.load(files.texture("blank"))).not.toBeNull();
   });
 
+  it("reads a texture's clear top rows once and calls a fully clear one blank", async () => {
+    const files = filesOf({ "blank.png": pngOfSize(1, 1), "body.png": pngOfSize(138, 40000) });
+    const reads: string[] = [];
+    const store = new SkinTextureStore(files, fakeDecoder(), (texture) => {
+      reads.push(texture.ref.path);
+      return texture.pxHeight === 1 ? 1 : 95;
+    });
+    const blank = (await store.load(files.texture("blank")))!;
+    const body = (await store.load(files.texture("body")))!;
+    expect(store.isBlank(blank)).toBe(true);
+    expect(store.isBlank(body)).toBe(false);
+    expect(store.clearRows(body)).toBe(95);
+    expect(store.clearRows(body)).toBe(95);
+    expect(reads).toHaveLength(2);
+  });
+
+  it("counts an image it cannot read as visible", async () => {
+    // The default probe needs a canvas, which tests do not have.
+    const files = filesOf({ "blank.png": pngOfSize(1, 1) });
+    const store = new SkinTextureStore(files, fakeDecoder());
+    const blank = (await store.load(files.texture("blank")))!;
+    expect(store.clearRows(blank)).toBe(0);
+    expect(store.isBlank(blank)).toBe(false);
+  });
+
   it("treats a file that is not an image as missing", async () => {
     const files = filesOf({ "broken.png": "not an image" });
     const store = new SkinTextureStore(files, fakeDecoder());

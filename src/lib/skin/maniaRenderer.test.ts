@@ -3,7 +3,7 @@ import { parseSkinIni } from "./ini";
 import { resolveManiaAssets } from "./maniaAssets";
 import { laneStageLayout, osuStageLayout } from "./layout";
 import { ManiaSkinRenderer } from "./maniaRenderer";
-import { SkinTextureStore } from "./textures";
+import { SkinTextureStore, type ClearRowsProbe } from "./textures";
 import { fakeDecoder, filesOf, pngOfSize, recordingContext, type DrawCall } from "./testing";
 
 /**
@@ -46,14 +46,27 @@ const ARROWS_FILES = {
   "lightingn.png": pngOfSize(1, 1),
 };
 
-async function setup(files: Record<string, Uint8Array | string> = ARROWS_FILES, iniText = ARROWS_INI, keys = 4) {
+async function setup(
+  files: Record<string, Uint8Array | string> = ARROWS_FILES,
+  iniText = ARROWS_INI,
+  keys = 4,
+  probeClearRows?: ClearRowsProbe,
+) {
   const skinFiles = filesOf(files);
   const ini = parseSkinIni(iniText);
   const assets = resolveManiaAssets(ini, skinFiles, keys);
-  const textures = new SkinTextureStore(skinFiles, fakeDecoder());
+  const textures = new SkinTextureStore(skinFiles, fakeDecoder(), probeClearRows);
   const renderer = new ManiaSkinRenderer(assets, textures);
   await renderer.ready;
   return { renderer, textures, assets };
+}
+
+/** A probe that reports these clear top rows by file name, and none elsewhere. */
+function clearRowsOf(rows: Record<string, number>): ClearRowsProbe {
+  return (texture) => {
+    const name = texture.ref.path.split("/").pop() ?? "";
+    return rows[name] ?? 0;
+  };
 }
 
 const at = (calls: DrawCall[], i = 0) => calls[i];
@@ -152,12 +165,42 @@ describe("hold notes", () => {
     expect(tail.y + tail.h).toBeCloseTo(300);
     expect(tail.h).toBeCloseTo(tailH);
     expect(tail.flipped).toBe(true);
-    // The body runs from the head's middle to the tail's middle.
+    // The body runs from the head's middle for the hold's length, so it ends
+    // half a head past the release, not half a tail.
     const body = images.filter((c) => c !== head && c !== tail);
     const top = Math.min(...body.map((c) => c.y));
     const bottom = Math.max(...body.map((c) => c.y + c.h));
-    expect(top).toBeCloseTo(300 - tailH / 2);
+    expect(top).toBeCloseTo(300 - 166.5 / 2);
     expect(bottom).toBeCloseTo(900 - 166.5 / 2);
+  });
+
+  it("end the body half a head past the release whatever the tail's size", async () => {
+    // King Fish: the rounded tip is the top of a 40000-pixel body and the tail
+    // is a transparent 1x1, which scales to a whole column's square. stable
+    // still ends the body half a head past the release (ppy/osu#35502).
+    const files = { ...ARROWS_FILES, "4k/longnote_tail.png": pngOfSize(1, 1) };
+    const { renderer, textures, assets } = await setup(files);
+    const layout = osuStageLayout(renderer.config, 1920, 1080, false);
+    const rec = recordingContext();
+    renderer.drawHold(rec.ctx, layout, { column: 0, headY: 900, tailY: 300, holding: false, dimmed: false }, 0);
+    const body = textures.get(assets.columns[0].body[0])!;
+    const sources = new Set<unknown>(body.strips.map((s) => s.source));
+    const piece = rec.images().find((c) => sources.has(c.source))!;
+    expect(piece.sy).toBe(0);
+    expect(piece.y).toBeCloseTo(300 - 166.5 / 2);
+  });
+
+  it("end the body half a head below the release when upside down", async () => {
+    const ini = ARROWS_INI + "NoteBodyStyle: 0\n";
+    const files = { ...ARROWS_FILES, "skin.ini": ini, "4k/longnote_body.png": pngOfSize(128, 64) };
+    const { renderer } = await setup(files, ini);
+    const layout = osuStageLayout(renderer.config, 1920, 1080, true);
+    const rec = recordingContext();
+    renderer.drawHold(rec.ctx, layout, { column: 0, headY: 180, tailY: 800, holding: false, dimmed: false }, 0);
+    const body = rec.images().filter((c) => c.sh === 64);
+    expect(body).toHaveLength(1);
+    expect(body[0].y).toBeCloseTo(180 + 166.5 / 2);
+    expect(body[0].y + body[0].h).toBeCloseTo(800 + 166.5 / 2);
   });
 
   it("start a tall body's texture at its tail end and never scale it to the hold", async () => {
@@ -215,8 +258,9 @@ describe("hold notes", () => {
     renderer.drawHold(rec.ctx, layout, { column: 0, headY: 900, tailY: 300, holding: false, dimmed: false }, 0);
     const body = rec.images().filter((c) => c.sh === 64);
     expect(body).toHaveLength(1);
-    const tailH = (82 * 166.5) / 256;
-    expect(body[0].h).toBeCloseTo(900 - 166.5 / 2 - (300 - tailH / 2));
+    // Exactly the hold's length, shifted half a head along.
+    expect(body[0].h).toBeCloseTo(600);
+    expect(body[0].y).toBeCloseTo(300 - 166.5 / 2);
   });
 
   it("show the tail upright when the stage is upside down", async () => {
@@ -228,6 +272,64 @@ describe("hold notes", () => {
     const tail = rec.images().find((c) => c.source === tailSource)!;
     expect(tail.flipped).toBe(false);
     expect(tail.y).toBeCloseTo(800);
+  });
+});
+
+describe("hold reach past the end", () => {
+  it("covers the body's half head when the tail is shorter", async () => {
+    const { renderer } = await setup();
+    const layout = osuStageLayout(renderer.config, 1920, 1080, false);
+    expect(renderer.holdReach(layout, 0)).toBeCloseTo(166.5 / 2);
+  });
+
+  it("covers a visible tail taller than half a head", async () => {
+    const files = { ...ARROWS_FILES, "4k/longnote_tail.png": pngOfSize(256, 400) };
+    const { renderer } = await setup(files);
+    const layout = osuStageLayout(renderer.config, 1920, 1080, false);
+    expect(renderer.holdReach(layout, 0)).toBeCloseTo((400 * 166.5) / 256);
+  });
+
+  it("ignores a blank tail, however big it is drawn", async () => {
+    // A transparent 1x1 tail is drawn a column wide and a column tall; as a
+    // hitbox it would be an invisible square past the end (issue #13).
+    const files = { ...ARROWS_FILES, "4k/longnote_tail.png": pngOfSize(1, 1) };
+    const { renderer } = await setup(files, ARROWS_INI, 4, clearRowsOf({ "longnote_tail.png": 1 }));
+    const layout = osuStageLayout(renderer.config, 1920, 1080, false);
+    expect(renderer.holdReach(layout, 0)).toBeCloseTo(166.5 / 2);
+  });
+
+  it("takes a Percy body's empty top off the half head", async () => {
+    // 40 clear rows of a 128-wide body at a 166.5-wide column.
+    const files = { ...ARROWS_FILES, "4k/longnote_tail.png": pngOfSize(1, 1) };
+    const probe = clearRowsOf({ "longnote_tail.png": 1, "longnote_body.png": 40 });
+    const { renderer } = await setup(files, ARROWS_INI, 4, probe);
+    const layout = osuStageLayout(renderer.config, 1920, 1080, false);
+    expect(renderer.holdReach(layout, 0)).toBeCloseTo(166.5 / 2 - (40 * 166.5) / 128);
+  });
+
+  it("reaches nowhere when the body's empty top covers the half head", async () => {
+    // Kaan - Green: 95 clear rows of a 138-wide body, a blank tail.
+    const files = { ...ARROWS_FILES, "4k/longnote_tail.png": pngOfSize(1, 1) };
+    const probe = clearRowsOf({ "longnote_tail.png": 1, "longnote_body.png": 95 });
+    const { renderer } = await setup(files, ARROWS_INI, 4, probe);
+    const layout = osuStageLayout(renderer.config, 1920, 1080, false);
+    expect(renderer.holdReach(layout, 0)).toBe(0);
+  });
+
+  it("keeps the half head when the body is tiled from the head end", async () => {
+    const ini = ARROWS_INI + "NoteBodyStyle: 2\n";
+    const files = { ...ARROWS_FILES, "skin.ini": ini, "4k/longnote_tail.png": pngOfSize(1, 1) };
+    const probe = clearRowsOf({ "longnote_tail.png": 1, "longnote_body.png": 95 });
+    const { renderer } = await setup(files, ini, 4, probe);
+    const layout = osuStageLayout(renderer.config, 1920, 1080, false);
+    expect(renderer.holdReach(layout, 0)).toBeCloseTo(166.5 / 2);
+  });
+
+  it("counts a tail it cannot read as visible", async () => {
+    const files = { ...ARROWS_FILES, "4k/longnote_tail.png": pngOfSize(1, 1) };
+    const { renderer } = await setup(files);
+    const layout = osuStageLayout(renderer.config, 1920, 1080, false);
+    expect(renderer.holdReach(layout, 0)).toBeCloseTo(166.5);
   });
 });
 

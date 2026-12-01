@@ -2,7 +2,7 @@ import { describe, it, expect } from "vitest";
 import { readFileSync } from "node:fs";
 import type { ManiaNote } from "../types";
 import { parseOsuFile } from "./osuImport";
-import { computeStarRating, starColor, starTier } from "./starRating";
+import { computeStarRating, starColor, starRatingTimeline, starTier } from "./starRating";
 
 // The values osu! itself expects for this map, from
 // osu.Game.Rulesets.Mania.Tests/ManiaDifficultyCalculatorTest.cs in ppy/osu.
@@ -71,6 +71,63 @@ describe("computeStarRating", () => {
     expect(computeStarRating(dense, 4)).toBeGreaterThan(
       computeStarRating(sparse, 4),
     );
+  });
+});
+
+describe("starRatingTimeline", () => {
+  /** A quiet 4K stretch, then a dense one, then quiet again. */
+  function quietDenseQuiet(): ManiaNote[] {
+    const notes: ManiaNote[] = [];
+    const add = (from: number, to: number, step: number) => {
+      for (let t = from; t < to; t += step) {
+        notes.push({ id: `n${notes.length}`, column: notes.length % 4, startTime: t });
+      }
+    };
+    add(0, 8000, 500);
+    add(8000, 16000, 60);
+    add(16000, 24000, 500);
+    return notes;
+  }
+
+  it("is empty below two notes", () => {
+    expect(starRatingTimeline(column(0, [0]), 4)).toEqual({ stars: 0, sections: [] });
+  });
+
+  it("carries the same rating computeStarRating gives", () => {
+    const notes = quietDenseQuiet();
+    expect(starRatingTimeline(notes, 4).stars).toBe(computeStarRating(notes, 4));
+    expect(starRatingTimeline(notes, 4, 1.5).stars).toBe(computeStarRating(notes, 4, 1.5));
+  });
+
+  it("splits the rating into shares that add up to all of it", () => {
+    const { sections } = starRatingTimeline(quietDenseQuiet(), 4);
+    const total = sections.reduce((sum, section) => sum + section.share, 0);
+    expect(total).toBeCloseTo(1, 10);
+  });
+
+  it("lays 400 ms sections end to end across the notes", () => {
+    const { sections } = starRatingTimeline(quietDenseQuiet(), 4);
+    for (let i = 1; i < sections.length; i++) {
+      expect(sections[i].startSec).toBeCloseTo(sections[i - 1].endSec, 10);
+      expect(sections[i].endSec - sections[i].startSec).toBeCloseTo(0.4, 10);
+    }
+    expect(sections[0].startSec).toBeLessThanOrEqual(0.5);
+    expect(sections[sections.length - 1].endSec).toBeGreaterThanOrEqual(23.5);
+  });
+
+  it("stretches sections with the clock rate, back onto song time", () => {
+    const { sections } = starRatingTimeline(quietDenseQuiet(), 4, 1.5);
+    expect(sections[1].endSec - sections[1].startSec).toBeCloseTo(0.6, 10);
+    expect(sections[sections.length - 1].endSec).toBeGreaterThanOrEqual(23.5);
+  });
+
+  it("rates the dense stretch higher, and gives it most of the rating", () => {
+    const { sections } = starRatingTimeline(quietDenseQuiet(), 4);
+    const at = (sec: number) => sections.find((s) => sec >= s.startSec && sec < s.endSec)!;
+    expect(at(12).stars).toBeGreaterThan(at(4).stars * 2);
+    expect(at(12).stars).toBeGreaterThan(at(20).stars * 2);
+    const dense = sections.filter((s) => s.startSec >= 8 && s.endSec <= 16);
+    expect(dense.reduce((sum, s) => sum + s.share, 0)).toBeGreaterThan(0.8);
   });
 });
 

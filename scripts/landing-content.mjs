@@ -77,6 +77,7 @@ export const UI = {
   en: {
     more: "More",
     home: "Cascade, the online osu!mania editor",
+    discover: "Discover Cascade",
     languages: "Read this in",
     ogImageAlt: "Cascade, the osu!mania editor that runs in your browser",
     docs: "Docs",
@@ -99,6 +100,7 @@ export const UI = {
   de: {
     more: "Mehr",
     home: "Cascade, der osu!mania-Editor im Browser",
+    discover: "Cascade entdecken",
     languages: "Diese Seite auf",
     ogImageAlt: "Cascade, der osu!mania-Editor im Browser",
     docs: "Doku",
@@ -121,6 +123,7 @@ export const UI = {
   ru: {
     more: "Ещё",
     home: "Cascade, редактор osu!mania в браузере",
+    discover: "Знакомство с Cascade",
     languages: "Эта страница на",
     ogImageAlt: "Cascade, редактор osu!mania в браузере",
     docs: "Документация",
@@ -143,6 +146,7 @@ export const UI = {
   "zh-CN": {
     more: "更多",
     home: "Cascade，浏览器里的 osu!mania 编辑器",
+    discover: "了解 Cascade",
     languages: "其他语言",
     ogImageAlt: "Cascade，浏览器里的 osu!mania 编辑器",
     docs: "文档",
@@ -165,6 +169,7 @@ export const UI = {
   "pt-BR": {
     more: "Mais",
     home: "Cascade, o editor de osu!mania no navegador",
+    discover: "Conheça o Cascade",
     languages: "Leia em",
     ogImageAlt: "Cascade, o editor de osu!mania no navegador",
     docs: "Docs",

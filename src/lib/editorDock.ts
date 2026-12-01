@@ -357,6 +357,129 @@ export function nearestCorner(area: DockRect, x: number, y: number): DockCorner 
   return `${top ? "top" : "bottom"}-${left ? "left" : "right"}` as DockCorner;
 }
 
+/**
+ * The small widgets that float in the playfield's corners: the speed and pp
+ * chips, the receptors hint and the note tool switch.
+ */
+export const CORNER_WIDGETS = ["pp", "receptors", "tools"] as const;
+export type CornerWidgetId = (typeof CORNER_WIDGETS)[number];
+
+/** Each corner's widgets, nearest the corner first: they stack away from it. */
+export type CornerLayout = Record<DockCorner, CornerWidgetId[]>;
+
+export const DEFAULT_CORNER_LAYOUT: CornerLayout = {
+  "top-left": ["receptors", "tools"],
+  "top-right": [],
+  "bottom-left": [],
+  "bottom-right": ["pp"],
+};
+
+function isCornerWidget(value: unknown): value is CornerWidgetId {
+  return typeof value === "string" && (CORNER_WIDGETS as readonly string[]).includes(value);
+}
+
+/**
+ * A saved corner layout made whole: every widget exactly once. A widget it
+ * does not mention goes back to its default corner, or for the speed and pp
+ * chips to the corner the older `ppCorner` setting put them in.
+ */
+export function normalizeCornerLayout(saved: unknown, legacyPpCorner?: unknown): CornerLayout {
+  const layout: CornerLayout = { "top-left": [], "top-right": [], "bottom-left": [], "bottom-right": [] };
+  const placed = new Set<CornerWidgetId>();
+  if (saved && typeof saved === "object") {
+    for (const corner of DOCK_CORNERS) {
+      const list = (saved as Record<string, unknown>)[corner];
+      if (!Array.isArray(list)) continue;
+      for (const id of list) {
+        if (!isCornerWidget(id) || placed.has(id)) continue;
+        layout[corner].push(id);
+        placed.add(id);
+      }
+    }
+  }
+  for (const id of CORNER_WIDGETS) {
+    if (placed.has(id)) continue;
+    const corner =
+      id === "pp" && isDockCorner(legacyPpCorner)
+        ? legacyPpCorner
+        : DOCK_CORNERS.find((c) => DEFAULT_CORNER_LAYOUT[c].includes(id))!;
+    layout[corner].push(id);
+  }
+  return layout;
+}
+
+/** The corner a widget is in, and its place there counting from the corner. */
+export function locateCornerWidget(
+  layout: CornerLayout,
+  id: CornerWidgetId,
+): { corner: DockCorner; index: number } {
+  for (const corner of DOCK_CORNERS) {
+    const index = layout[corner].indexOf(id);
+    if (index >= 0) return { corner, index };
+  }
+  return { corner: "top-left", index: 0 };
+}
+
+/** The layout with `id` moved to `corner`, at `index` counting from the corner. */
+export function moveCornerWidget(
+  layout: CornerLayout,
+  id: CornerWidgetId,
+  corner: DockCorner,
+  index: number,
+): CornerLayout {
+  const next: CornerLayout = {
+    "top-left": layout["top-left"].filter((w) => w !== id),
+    "top-right": layout["top-right"].filter((w) => w !== id),
+    "bottom-left": layout["bottom-left"].filter((w) => w !== id),
+    "bottom-right": layout["bottom-right"].filter((w) => w !== id),
+  };
+  const at = Math.max(0, Math.min(index, next[corner].length));
+  next[corner].splice(at, 0, id);
+  return next;
+}
+
+export function sameCornerLayout(a: CornerLayout, b: CornerLayout): boolean {
+  return DOCK_CORNERS.every(
+    (corner) => a[corner].length === b[corner].length && a[corner].every((id, i) => b[corner][i] === id),
+  );
+}
+
+/**
+ * Where widgets of these sizes land stacked in `corner`, nearest the corner
+ * first. `origin` is the stack's anchor: its corner point, already inset from
+ * the playfield's edges. Top stacks grow down and bottom ones up; each hugs
+ * its side.
+ */
+export function stackRects(
+  origin: { x: number; y: number },
+  corner: DockCorner,
+  sizes: readonly { w: number; h: number }[],
+  gap: number,
+): DockRect[] {
+  const top = corner.startsWith("top");
+  const left = corner.endsWith("left");
+  let along = 0;
+  return sizes.map((size) => {
+    const rect = {
+      x: left ? origin.x : origin.x - size.w,
+      y: top ? origin.y + along : origin.y - along - size.h,
+      w: size.w,
+      h: size.h,
+    };
+    along += size.h + gap;
+    return rect;
+  });
+}
+
+/**
+ * Where in `corner`'s stack a widget dropped at `y` goes: past every widget
+ * whose middle it has passed, counting away from the corner.
+ */
+export function stackIndexAt(corner: DockCorner, rects: readonly DockRect[], y: number): number {
+  const top = corner.startsWith("top");
+  return rects.filter((rect) => (top ? rect.y + rect.h / 2 < y : rect.y + rect.h / 2 > y)).length;
+}
+
 /** A widget of `size` tucked into `corner` of `area`, `inset` px from its edges. */
 export function cornerRect(
   area: DockRect,

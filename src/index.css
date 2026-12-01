@@ -676,12 +676,13 @@ img {
   display: none;
 }
 
-/* The editor's left tool column: edit/select switch, then the reference
-   picker when there is one, then the selection panel. The picker lives in
-   App and the panel in the editor, so the panel steps down below the picker
-   whenever it is there instead of sliding under it. */
+/* The editor's left tool column: whatever corner widgets stack top left
+   (--hud-top-left), then the reference picker when there is one, then the
+   selection panel. The picker lives in App and the panel in the editor, so
+   the panel steps down below the picker whenever it is there instead of
+   sliding under it. */
 .editor-main:has(> .reference-picker) .note-inspector {
-  top: calc(7.5rem + var(--hud-top-left, 0px));
+  top: calc(3rem + var(--hud-top-left, 0px));
 }
 
 /* Keyboard keys: a small plate with a heavier bottom edge, the one place a
@@ -1184,6 +1185,142 @@ img {
   .icon-slash,
   .icon-slashed[data-crossed="false"] .icon-slash {
     transition: none;
+  }
+}
+
+/* The difficulty graph's mode icon: bars and a star swap like a symbol
+   replace. The outgoing shape leaves quickly, shrinking out of focus; the
+   incoming one springs back in, the bars one after another from the left and
+   the star turning upright. */
+.graph-mode-bars,
+.graph-mode-star,
+.graph-mode-bar {
+  transform-box: fill-box;
+  transform-origin: center;
+}
+.graph-mode-bar {
+  transform-origin: 50% 100%;
+  transition: transform 440ms var(--ease-overshoot);
+}
+.graph-mode-bar:nth-child(1) {
+  transition-delay: 70ms;
+}
+.graph-mode-bar:nth-child(2) {
+  transition-delay: 120ms;
+}
+.graph-mode-bar:nth-child(3) {
+  transition-delay: 170ms;
+}
+.graph-mode-bars,
+.graph-mode-star {
+  transition:
+    opacity 200ms var(--ease-standard) 70ms,
+    transform 460ms var(--ease-overshoot) 70ms,
+    filter 240ms var(--ease-standard) 70ms;
+}
+.graph-mode-icon[data-mode="stars"] .graph-mode-bars,
+.graph-mode-icon[data-mode="msd"] .graph-mode-star {
+  opacity: 0;
+  filter: blur(1.5px);
+  transition:
+    opacity 140ms var(--ease-exit),
+    transform 200ms var(--ease-exit),
+    filter 140ms var(--ease-exit);
+}
+.graph-mode-icon[data-mode="stars"] .graph-mode-bars {
+  transform: scale(0.45);
+}
+.graph-mode-icon[data-mode="stars"] .graph-mode-bar {
+  transform: scaleY(0.15);
+  transition: transform 200ms var(--ease-exit);
+}
+.graph-mode-icon[data-mode="msd"] .graph-mode-star {
+  transform: scale(0.4) rotate(-72deg);
+}
+
+/* Labels that trade places when the graph swaps: the old one rolls up out of
+   focus as the new one rolls in from below, and back the other way. */
+.graph-swap-item {
+  transition:
+    opacity 220ms var(--ease-standard),
+    transform 420ms var(--ease-emphasized),
+    filter 220ms var(--ease-standard);
+}
+.graph-swap-item[data-state="before"],
+.graph-swap-item[data-state="after"] {
+  opacity: 0;
+  filter: blur(2px);
+  pointer-events: none;
+}
+.graph-swap-item[data-state="before"] {
+  transform: translateY(-75%);
+}
+.graph-swap-item[data-state="after"] {
+  transform: translateY(75%);
+}
+
+/* The pill that swaps the graph, tinted in the colours of the graph it
+   offers. Until it has been used once, a light sweeps across it so the swap
+   gets noticed. */
+.graph-swap-pill {
+  position: relative;
+  background-color: var(--pill-bg);
+  border: 1px solid var(--pill-border);
+  color: var(--pill-text);
+  transition:
+    background-color 260ms var(--ease-standard),
+    border-color 260ms var(--ease-standard),
+    color 260ms var(--ease-standard),
+    box-shadow 260ms var(--ease-standard),
+    transform var(--motion-quick) var(--ease-standard);
+}
+.graph-swap-pill:hover {
+  background-color: var(--pill-bg-hover);
+  box-shadow: 0 0 12px -3px var(--pill-border);
+}
+.graph-swap-pill:active {
+  transform: scale(0.94);
+}
+.graph-swap-shine {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  border-radius: inherit;
+  pointer-events: none;
+}
+.graph-swap-shine::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: -60%;
+  width: 60%;
+  background: linear-gradient(100deg, transparent, rgb(255 255 255 / 0.5), transparent);
+  opacity: 0;
+}
+.graph-swap-pill[data-shine="on"] .graph-swap-shine::after {
+  animation: graph-swap-shine 1100ms var(--ease-standard) 900ms 2;
+}
+@keyframes graph-swap-shine {
+  from {
+    opacity: 1;
+    transform: translateX(0);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(270%);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .graph-mode-bars,
+  .graph-mode-star,
+  .graph-mode-bar,
+  .graph-swap-item,
+  .graph-swap-pill {
+    transition: none;
+  }
+  .graph-swap-pill[data-shine="on"] .graph-swap-shine::after {
+    animation: none;
   }
 }
 
@@ -2240,8 +2377,21 @@ canvas[data-pointer-focus]:focus-visible {
       inset 0 0 40px -6px rgb(var(--accent-rgb) / 70%);
   }
 }
+/* Corner widgets stack; while one is carried the others slide over to show
+   how their stacks would settle, and the lit slot slides with the pointer. */
 .dock-corner-tile {
   border-radius: 12px;
+  transition:
+    left 220ms var(--ease-emphasized),
+    top 220ms var(--ease-emphasized);
+}
+.dock-corner-slot {
+  transition:
+    left 220ms var(--ease-emphasized),
+    top 220ms var(--ease-emphasized),
+    background-color var(--motion-quick) var(--ease-standard),
+    border-color var(--motion-quick) var(--ease-standard),
+    box-shadow var(--motion-enter) var(--ease-standard);
 }
 .dock-tile-grip {
   display: grid;
@@ -2263,6 +2413,9 @@ canvas[data-pointer-focus]:focus-visible {
 }
 .dock-tile[data-state="source"] .dock-tile-chip {
   opacity: 0.35;
+}
+.dock-corner-tile[data-state="source"] {
+  opacity: 0;
 }
 .dock-tile[data-state="swap"] {
   background-color: rgb(var(--accent-rgb) / 14%);
