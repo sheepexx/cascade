@@ -395,7 +395,7 @@ VITE_KLIPY_APP_KEY=your-klipy-app-key
 ```
 
 Apply the SQL files in `supabase/migrations` in numeric order when updating the
-database. [docs/R2_MIGRATION.md](docs/R2_MIGRATION.md) covers asset storage in
+database. [docs/R2_STORAGE.md](docs/R2_STORAGE.md) covers asset storage in
 Cloudflare R2.
 
 Migrations `0041_social.sql` and `0042_mapping_activity.sql` add profiles,

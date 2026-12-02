@@ -5,30 +5,6 @@ export const CARD_LABEL = "text-xs font-semibold text-slate-200";
 
 const SECTION_SURFACE = { "--slider-surface": "#14141a" } as CSSProperties;
 
-export function CardSection({
-  title,
-  aside,
-  children,
-}: {
-  title: string;
-  aside?: ReactNode;
-  children: ReactNode;
-}) {
-  return (
-    <section
-      aria-label={title}
-      style={SECTION_SURFACE}
-      className="flex flex-col gap-3 rounded-lg bg-white/[0.03] p-3.5"
-    >
-      <div className="flex min-h-[1.25rem] items-center justify-between gap-2">
-        <h3 className={CARD_LABEL}>{title}</h3>
-        {aside}
-      </div>
-      {children}
-    </section>
-  );
-}
-
 /** A group inside the Map Card sidebar, which draws the dividers between them. */
 export function PanelSection({
   title,

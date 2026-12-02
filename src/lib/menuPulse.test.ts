@@ -8,6 +8,7 @@ import {
   beatShape,
   flashPeak,
   flashSides,
+  foldBeat,
   idleBeat,
   type MenuTimingPoint,
 } from "./menuPulse";
@@ -108,6 +109,38 @@ describe("menu beat clock", () => {
 
   it("idles on the wall clock", () => {
     expect(idleBeat(1500, 60)).toMatchObject({ index: 1, phase: 500, length: 1000, point: -1 });
+  });
+
+  describe("folded for fast songs", () => {
+    const bpmOf = (length: number) => 60000 / length;
+
+    it("halves 500 BPM to 250 and 1000 BPM to 250", () => {
+      expect(bpmOf(foldBeat(beatAt([red(0, 500)], 0)!, 500).length)).toBe(250);
+      expect(bpmOf(foldBeat(beatAt([red(0, 1000)], 0)!, 500).length)).toBe(250);
+      expect(bpmOf(foldBeat(beatAt([red(0, 2000)], 0)!, 500).length)).toBe(250);
+    });
+
+    it("leaves slower songs alone", () => {
+      const beat = beatAt([red(0, 499)], 1234)!;
+      expect(foldBeat(beat, 500)).toBe(beat);
+    });
+
+    it("moves only on even beats, so bar lines stay on the grid", () => {
+      const points = [red(0, 500)];
+      // 500 BPM beats are 120 ms; merged beats are 240 ms.
+      const at = (t: number) => foldBeat(beatAt(points, t)!, 500);
+      expect(at(0)).toMatchObject({ index: 0, phase: 0 });
+      expect(at(130)).toMatchObject({ index: 0, phase: 130 });
+      expect(at(240)).toMatchObject({ index: 1, phase: 0 });
+      expect(at(480)).toMatchObject({ index: 2, phase: 0 });
+    });
+
+    it("keeps the phase right before the red line", () => {
+      // Beat -1 at 500 BPM is the second half of merged beat -1.
+      const folded = foldBeat(beatAt([red(1000, 500)], 900)!, 500);
+      expect(folded).toMatchObject({ index: -1, length: 240 });
+      expect(folded.phase).toBeCloseTo(140);
+    });
   });
 });
 

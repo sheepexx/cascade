@@ -76,7 +76,7 @@ function DiscoverCascade() {
         rel="noopener"
         tabIndex={-1}
         aria-hidden
-        className="group block overflow-hidden rounded-xl shadow-[0_18px_48px_-12px_rgb(0_0_0/0.72)] ring-1 ring-white/10"
+        className="block overflow-hidden rounded-xl shadow-[0_18px_48px_-12px_rgb(0_0_0/0.72)] ring-1 ring-white/10"
       >
         <picture>
           <source
@@ -96,7 +96,7 @@ function DiscoverCascade() {
             height={600}
             loading="lazy"
             decoding="async"
-            className="block h-auto w-full transition-transform duration-500 ease-[var(--ease-emphasized)] group-hover:scale-[1.02] motion-reduce:transition-none"
+            className="block h-auto w-full"
           />
         </picture>
       </a>

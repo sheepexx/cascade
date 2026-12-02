@@ -273,7 +273,7 @@ the account menu, timeline context menus and the inbox. Items are 28px rows
 with `rounded-md` hover tint; the selected option shows a check, not accent
 text; shortcuts sit right-aligned in mono.
 
-### Keycaps — `.keycap`, `Kbd`, `.keycap-editable`
+### Keycaps — `.keycap`, `.keycap-editable`
 
 Keys are the one control drawn as a physical object: a small plate with a
 heavier lower edge. A key the reader can rebind has its lower edge lit in the
@@ -372,6 +372,16 @@ Content is capped at `max-w-[44rem]` so labels and controls stay close.
     the caret glides. It covers every text, search, url and tel input and
     every textarea with no work in the component; `data-typing-fx="off"`
     opts a field out.
+- **Sound follows what a control does**, as in osu!lazer (`src/lib/uiSounds.ts`,
+  installed once at the root): tabs and segments, menu items, accent buttons,
+  danger buttons and items, switches and sliders each sound different with
+  no work in the component. Typing plays soft keys, with their own sounds for
+  capitals, delete, Enter, caret moves and selection, and hold-to-confirm
+  ticks climb as the bar fills. Put `data-sound="duplicate"` (or `copy`,
+  `paste` and the rest) on a control whose action has its own sound, and
+  `data-sound="none"` where the action plays one itself once it succeeds.
+  UI sounds are synthesized in that file, so a new one is a few lines there,
+  not a sample to ship.
 - **Hover** tints; **pressed** tints darker. No scale-on-press.
 - **Focus**: every focusable element shows an accent outline or ring on
   keyboard focus only (`:focus-visible`). A global rule covers anything that

@@ -55,3 +55,8 @@ export function getMp3Encoder(): Mp3EncoderConstructor {
   if (!ctor) throw new Error("lamejs Mp3Encoder is not loaded yet");
   return ctor;
 }
+
+/** Where lamejs's script is served, for a worker to load with importScripts. */
+export function lameScriptUrl(): string {
+  return new URL(lameUrl, location.href).href;
+}

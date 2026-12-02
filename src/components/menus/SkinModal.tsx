@@ -10,6 +10,7 @@ import { InfoTip } from "../ui/Tooltip";
 import { isDesktopApp } from "../../lib/pwa";
 import { osuListSkins, osuReadSkin } from "../../lib/osuDesktop";
 import { PRESET_SKINS } from "../../lib/presetSkins";
+import { useLocale, useT } from "../../lib/i18n";
 
 const AUTHOR_PROFILES: Record<string, string> = {
   kxxn: "https://osu.ppy.sh/users/26595459",
@@ -20,12 +21,6 @@ const AUTHOR_PROFILES: Record<string, string> = {
 const DEFAULT_SAMPLE_COUNT = 12;
 
 type SkinTab = "look" | "hitsounds" | "library";
-
-const TABS: { value: SkinTab; label: string }[] = [
-  { value: "look", label: "Look" },
-  { value: "hitsounds", label: "Hitsounds" },
-  { value: "library", label: "Library" },
-];
 
 type Target = "visual" | "hitsound";
 
@@ -103,6 +98,12 @@ export function SkinModal({
   onUseSelectedHitsounds,
   error,
 }: Props) {
+  const t = useT();
+  const tabs: { value: SkinTab; label: string }[] = [
+    { value: "look", label: t("skin.tabLook") },
+    { value: "hitsounds", label: t("skin.tabHitsounds") },
+    { value: "library", label: t("skin.tabLibrary") },
+  ];
   const [tab, setTab] = useState<SkinTab>("look");
   const [loadingName, setLoadingName] = useState<string | null>(null);
   const [cloudBusy, setCloudBusy] = useState<string | null>(null);
@@ -198,13 +199,13 @@ export function SkinModal({
     <Modal
       open={open}
       onClose={onClose}
-      title="Skins"
+      title={t("skin.title")}
       width="max-w-3xl"
       height="h-[84vh]"
       accent={MENU_ACCENTS.skin}
       headerExtra={
         <span className="truncate text-xs text-slate-400" title={skin?.name}>
-          {skin?.name ?? "Default look"}
+          {skin?.name ?? t("skin.defaultLook")}
         </span>
       }
     >
@@ -222,7 +223,7 @@ export function SkinModal({
           variant="tabs"
           value={tab}
           onChange={setTab}
-          options={TABS}
+          options={tabs}
           accent={MENU_ACCENTS.skin}
         />
 
@@ -331,6 +332,7 @@ function SkinPreview({
   keymodes: number[];
   preview?: ReactNode;
 }) {
+  const t = useT();
   return (
     <section className="overflow-hidden rounded-md bg-white/[0.03]">
       <div className="flex items-baseline justify-between gap-2 px-3 py-2">
@@ -338,10 +340,10 @@ function SkinPreview({
           className="truncate text-sm font-medium text-slate-100"
           title={skin?.name}
         >
-          {skin?.name ?? "Normal"}
+          {skin?.name ?? t("skin.normal")}
         </span>
         <span className="shrink-0 text-[11px] text-slate-500">
-          {skin?.author ? <Author skin={skin} /> : "Default look"}
+          {skin?.author ? <Author skin={skin} /> : t("skin.defaultLook")}
         </span>
       </div>
 
@@ -352,7 +354,7 @@ function SkinPreview({
           <div className="pointer-events-none h-full w-full">{preview}</div>
         ) : (
           <p className="grid h-full place-items-center px-4 text-center text-xs text-slate-500">
-            Open a map to preview a skin on the playfield.
+            {t("skin.previewEmpty")}
           </p>
         )}
       </div>
@@ -360,7 +362,7 @@ function SkinPreview({
       <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2">
         {keymodes.length > 0 ? (
           <div className="flex flex-wrap items-center gap-1.5">
-            <span className="text-[11px] text-slate-500">Keymodes:</span>
+            <span className="text-[11px] text-slate-500">{t("skin.keymodes")}</span>
             {keymodes.map((value) => (
               <span
                 key={value}
@@ -377,8 +379,8 @@ function SkinPreview({
         ) : (
           <span className="text-[11px] text-slate-500">
             {skin
-              ? "No mania pieces in this skin — the default look is used."
-              : `Showing ${activeKeyCount}K`}
+              ? t("skin.noManiaPieces")
+              : t("skin.showingKeys", { keys: activeKeyCount })}
           </span>
         )}
         {skin && <PreviewNote skin={skin} activeKeyCount={activeKeyCount} />}
@@ -389,8 +391,8 @@ function SkinPreview({
 /**
  * Why the playfield may not look the way the skin does in osu!. Plenty of
  * skins draw their notes with osu!'s built-in images and put their character
- * into the stage frame instead, so applying them changes less than expected —
- * saying so beats leaving it a mystery.
+ * into the stage frame instead, so applying them changes less than expected.
+ * Saying so beats leaving it a mystery.
  */
 function PreviewNote({
   skin,
@@ -399,39 +401,59 @@ function PreviewNote({
   skin: LoadedSkin;
   activeKeyCount: number;
 }) {
+  const t = useT();
   const mode = skin.keymodes[activeKeyCount];
   if (!mode) {
     return (
       <span className="text-[11px] text-amber-300/80">
-        Nothing for {activeKeyCount}K — this difficulty uses the default look.
+        {t("skin.noLayout", { keys: activeKeyCount })}
       </span>
     );
   }
   if (!mode.assets.columns.some((column) => column.note.length > 0)) {
     return (
       <span className="text-[11px] text-amber-300/80">
-        This skin ships no {activeKeyCount}K note images — notes keep the
-        default look.
+        {t("skin.noNoteImages", { keys: activeKeyCount })}
       </span>
     );
   }
   if (!mode.declared) {
     return (
       <span className="text-[11px] text-slate-500">
-        {activeKeyCount}K isn&apos;t in this skin&apos;s{" "}
-        <code className="text-slate-400">skin.ini</code> — drawn from its shared
-        note images, as osu! does.
+        {withNode(
+          t("skin.sharedArt", { keys: activeKeyCount }),
+          "file",
+          <code className="text-slate-400">skin.ini</code>,
+        )}
       </span>
     );
   }
   return null;
 }
 
+/**
+ * Puts `node` where a translated message has `{name}`, for the few sentences
+ * that wrap markup such as a file name in code type.
+ */
+function withNode(text: string, name: string, node: ReactNode): ReactNode {
+  const marker = `{${name}}`;
+  const at = text.indexOf(marker);
+  if (at < 0) return text;
+  return (
+    <>
+      {text.slice(0, at)}
+      {node}
+      {text.slice(at + marker.length)}
+    </>
+  );
+}
+
 function Author({ skin }: { skin: LoadedSkin }) {
+  const t = useT();
   const profile = AUTHOR_PROFILES[skin.author.toLowerCase()];
   return (
     <>
-      by{" "}
+      {t("skin.by")}{" "}
       {profile ? (
         <a
           href={profile}
@@ -479,15 +501,18 @@ function LookTab({
   onApplySaved: (skin: SavedSkinBlob) => void;
   onImport: (file: File) => Promise<void> | void;
 }) {
+  const t = useT();
   return (
     <div className="flex flex-col gap-6">
       <section>
         <SectionHeading
-          tip="Any osu! .osk works. The editor reads skin.ini for each keymode's lane colours and note images, and falls back to the skin's shared mania-note art for keymodes it does not list — the same way osu! does. Anything a skin leaves out keeps the default style."
+          tip={t("skin.lookInfo")}
           action={
             <FileButton
               label={
-                loadingName === "visual:file" ? "Importing…" : "Import .osk…"
+                loadingName === "visual:file"
+                  ? t("skin.importing")
+                  : t("skin.import")
               }
               accept=".osk,.zip,application/zip"
               disabled={busy}
@@ -495,12 +520,12 @@ function LookTab({
             />
           }
         >
-          Choose a look
+          {t("skin.chooseLook")}
         </SectionHeading>
         <div className="flex flex-col gap-2">
           <SkinRow
-            name="Normal"
-            detail="Default look"
+            name={t("skin.normal")}
+            detail={t("skin.defaultLook")}
             active={!skin}
             disabled={busy}
             onClick={onClearSkin}
@@ -508,15 +533,15 @@ function LookTab({
               <>
                 <Badge
                   className="bg-sky-500/20 text-sky-300"
-                  title="Notes light up blue on the beat during kiai sections"
+                  title={t("skin.kiaiHint")}
                 >
-                  Kiai Support
+                  {t("skin.kiaiSupport")}
                 </Badge>
                 <Badge
                   className="bg-emerald-500/20 text-emerald-300"
-                  title="Shows applied hitsounds (W/F/C letters) on notes in hitsound mode (H)"
+                  title={t("skin.hitsoundHint")}
                 >
-                  Hitsound Support
+                  {t("skin.hitsoundSupport")}
                 </Badge>
               </>
             }
@@ -525,7 +550,7 @@ function LookTab({
             <SkinRow
               key={preset.fileName}
               name={preset.name}
-              detail="Included"
+              detail={t("skin.included")}
               active={skin?.fileName === preset.fileName}
               loading={loadingName === `visual:${preset.fileName}`}
               disabled={busy}
@@ -536,7 +561,7 @@ function LookTab({
             <SkinRow
               key={saved.name}
               name={stripSkinExtension(saved.name)}
-              detail={`Imported · ${formatBytes(saved.blob.size)}`}
+              detail={t("skin.imported", { size: formatBytes(saved.blob.size) })}
               active={skin?.fileName === saved.name}
               loading={loadingName === `visual:${saved.name}`}
               disabled={busy}
@@ -549,25 +574,25 @@ function LookTab({
       <OsuSkinsSection disabled={busy} onUse={onImport} />
 
       <section>
-        <SectionHeading tip="These apply to the editor and to playtest.">
-          Playfield
+        <SectionHeading tip={t("skin.playfieldInfo")}>
+          {t("skin.playfield")}
         </SectionHeading>
         <div className="flex flex-col gap-1.5">
           <PlayfieldToggle
-            label="Hit light"
-            detail="The glow under a column as a note is hit. Skins with their own hit lighting look better without it."
+            label={t("hud.hitLight")}
+            detail={t("skin.hitLightHint")}
             checked={hitLight}
             onChange={onHitLight}
           />
           <PlayfieldToggle
-            label="Stage images"
-            detail="The skin's art beside the stage."
+            label={t("skin.stageArt")}
+            detail={t("skin.stageArtHint")}
             checked={stageArt}
             onChange={onStageArt}
           />
           <PlayfieldToggle
-            label="Lane cover"
-            detail="The skin's stage bottom, which many skins use to cover the top of the lanes."
+            label={t("skin.laneCover")}
+            detail={t("skin.laneCoverHint")}
             checked={laneCover}
             onChange={onLaneCover}
           />
@@ -626,24 +651,22 @@ function HitsoundTab({
   onApplySaved: (skin: SavedSkinBlob) => void;
   onImport: (file: File) => Promise<void> | void;
 }) {
-  const sampleCount = (value: LoadedSkin | null) =>
-    Object.keys(value?.hitsounds ?? {}).length;
+  const t = useT();
+  // Name where the sounds really come from. Playback takes each sample from
+  // the skin when it has one and from the bundled set otherwise, so a skin
+  // with no samples of its own (or no skin at all) plays the default sounds.
+  const sourceSkin =
+    source === "visual" ? skin : source === "selected" ? selectedSkin : null;
+  const ownSamples = Object.keys(sourceSkin?.hitsounds ?? {}).length;
   const activeName =
-    source === "default"
-      ? "Default"
-      : source === "visual"
-        ? (skin?.name ?? "Default")
-        : (selectedSkin?.name ?? "None selected");
-  const activeSamples =
-    source === "default"
-      ? DEFAULT_SAMPLE_COUNT
-      : sampleCount(source === "visual" ? skin : selectedSkin);
+    sourceSkin && ownSamples > 0 ? sourceSkin.name : t("skin.default");
+  const activeSamples = ownSamples > 0 ? ownSamples : DEFAULT_SAMPLE_COUNT;
 
   return (
     <div className="flex flex-col gap-6">
       <section>
-        <SectionHeading tip="Which skin the editor plays hitsounds from. A skin with no samples of its own falls back to the bundled ones.">
-          Hitsound source
+        <SectionHeading tip={t("skin.hitsoundSourceInfo")}>
+          {t("skin.hitsoundSource")}
         </SectionHeading>
         <div className="mb-3 rounded-md bg-white/[0.03] px-3 py-2">
           <div className="flex items-baseline justify-between gap-2">
@@ -651,7 +674,7 @@ function HitsoundTab({
               {activeName}
             </span>
             <span className="shrink-0 text-[11px] text-slate-500">
-              {activeSamples} samples
+              {t("skin.samples", { count: activeSamples })}
             </span>
           </div>
         </div>
@@ -660,36 +683,38 @@ function HitsoundTab({
             variant={source === "visual" ? "accent" : "primary"}
             onClick={onUseVisual}
           >
-            Follow visual skin
+            {t("skin.followVisual")}
           </Button>
           <Button
             variant={source === "default" ? "accent" : "primary"}
             onClick={onUseDefault}
           >
-            Default sounds
+            {t("skin.defaultSounds")}
           </Button>
           <Button
             variant={source === "selected" ? "accent" : "primary"}
             disabled={!selectedSkin}
             title={
               selectedSkin
-                ? `Use the samples from ${selectedSkin.name}`
-                : "Pick a sound skin below first"
+                ? t("skin.useSamplesFrom", { name: selectedSkin.name })
+                : t("skin.pickSoundSkin")
             }
             onClick={onUseSelected}
           >
-            Separate sound skin
+            {t("skin.separateSound")}
           </Button>
         </div>
       </section>
 
       <section>
         <SectionHeading
-          tip="Borrows only the samples from a skin, leaving the playfield as it is."
+          tip={t("skin.soundSkinInfo")}
           action={
             <FileButton
               label={
-                loadingName === "hitsound:file" ? "Importing…" : "Import .osk…"
+                loadingName === "hitsound:file"
+                  ? t("skin.importing")
+                  : t("skin.import")
               }
               accept=".osk,.zip,application/zip"
               disabled={busy}
@@ -697,19 +722,17 @@ function HitsoundTab({
             />
           }
         >
-          Sound skin
+          {t("skin.soundSkin")}
         </SectionHeading>
         {PRESET_SKINS.length === 0 && savedSkins.length === 0 ? (
-          <EmptyState>
-            Import an .osk to use its samples without changing the look.
-          </EmptyState>
+          <EmptyState>{t("skin.soundSkinEmpty")}</EmptyState>
         ) : (
           <div className="flex flex-col gap-2">
             {PRESET_SKINS.map((preset) => (
               <SkinRow
                 key={preset.fileName}
                 name={preset.name}
-                detail="Included"
+                detail={t("skin.included")}
                 active={
                   source === "selected" &&
                   selectedSkin?.fileName === preset.fileName
@@ -723,7 +746,7 @@ function HitsoundTab({
               <SkinRow
                 key={saved.name}
                 name={stripSkinExtension(saved.name)}
-                detail={`Imported · ${formatBytes(saved.blob.size)}`}
+                detail={t("skin.imported", { size: formatBytes(saved.blob.size) })}
                 active={
                   source === "selected" && selectedSkin?.fileName === saved.name
                 }
@@ -772,15 +795,19 @@ function LibraryTab({
   onDownloadCloud: (skin: CloudSkin) => void;
   onDeleteCloud: (skin: CloudSkin) => void;
 }) {
+  const { locale, t } = useLocale();
   return (
     <div className="flex flex-col gap-6">
       <section>
-        <SectionHeading tip="Every skin you import is kept on this device so you can switch back to it without the file.">
-          Saved imports
+        <SectionHeading tip={t("skin.savedInfo")}>
+          {t("skin.saved")}
         </SectionHeading>
         {savedSkins.length === 0 ? (
           <EmptyState>
-            Imported skins appear here. Add one from the Look or Hitsounds tab.
+            {t("skin.savedEmpty", {
+              look: t("skin.tabLook"),
+              hitsounds: t("skin.tabHitsounds"),
+            })}
           </EmptyState>
         ) : (
           <div className="flex flex-col gap-2">
@@ -804,7 +831,9 @@ function LibraryTab({
                     </p>
                     <p className="text-[10px] text-slate-500">
                       {formatBytes(saved.blob.size)}
-                      {saved.savedAt ? ` · ${formatSavedDate(saved.savedAt)}` : ""}
+                      {saved.savedAt
+                        ? ` · ${formatSavedDate(saved.savedAt, locale) ?? t("skin.savedLocally")}`
+                        : ""}
                     </p>
                   </div>
                   <div className="flex shrink-0 items-center gap-1.5">
@@ -814,7 +843,7 @@ function LibraryTab({
                       disabled={busy}
                       onClick={() => onApplySaved(saved, "visual")}
                     >
-                      {visualActive ? "Look active" : "Use look"}
+                      {visualActive ? t("skin.lookActive") : t("skin.useLook")}
                     </Button>
                     <Button
                       className="px-2 py-1 text-xs"
@@ -822,14 +851,14 @@ function LibraryTab({
                       disabled={busy}
                       onClick={() => onApplySaved(saved, "hitsound")}
                     >
-                      {soundActive ? "Sound active" : "Use sound"}
+                      {soundActive ? t("skin.soundActive") : t("skin.useSound")}
                     </Button>
                     <button
                       type="button"
                       disabled={busy}
                       onClick={() => onRemoveSaved(saved)}
-                      aria-label={`Remove ${saved.name} from this device`}
-                      title="Remove this saved import. The skin in use stays active."
+                      aria-label={t("skin.removeLabel", { file: saved.name })}
+                      title={t("skin.removeSavedHint")}
                       className="grid h-8 w-8 place-items-center rounded-md bg-white/[0.06] ring-1 ring-inset ring-white/[0.07] text-rose-300 transition hover:bg-rose-500/15 disabled:cursor-not-allowed disabled:opacity-40"
                     >
                       {deleting ? <BusyDots /> : <TrashIcon />}
@@ -843,13 +872,13 @@ function LibraryTab({
       </section>
 
       <section>
-        <SectionHeading tip="Store up to two skins in your account. Other devices only load the names and file sizes until you press the cloud download button.">
-          Account skins
+        <SectionHeading tip={t("skin.accountInfo")}>
+          {t("skin.account")}
         </SectionHeading>
         {!cloudAvailable ? (
-          <EmptyState>Sign in to save skins to your account.</EmptyState>
+          <EmptyState>{t("skin.signIn")}</EmptyState>
         ) : cloudLoading ? (
-          <EmptyState>Loading cloud skin slots…</EmptyState>
+          <EmptyState>{t("skin.loadingSlots")}</EmptyState>
         ) : (
           <div className="flex flex-col gap-2">
             {([1, 2] as const).map((slot) => {
@@ -862,7 +891,7 @@ function LibraryTab({
                 >
                   <div className="min-w-0">
                     <div className="text-2xs font-medium text-slate-500">
-                      Slot {slot}
+                      {t("skin.slot", { slot: String(slot) })}
                     </div>
                     <div
                       className="truncate text-sm text-slate-200"
@@ -870,11 +899,11 @@ function LibraryTab({
                     >
                       {cloudSkin
                         ? stripSkinExtension(cloudSkin.filename)
-                        : "Empty"}
+                        : t("skin.empty")}
                     </div>
                     {cloudSkin && (
                       <div className="text-[10px] text-slate-500">
-                        Stored in cloud · {formatBytes(cloudSkin.bytes)}
+                        {t("skin.stored", { size: formatBytes(cloudSkin.bytes) })}
                       </div>
                     )}
                   </div>
@@ -885,8 +914,8 @@ function LibraryTab({
                         disabled={cloudBusy !== null}
                         onClick={() => onDownloadCloud(cloudSkin)}
                         className="grid h-8 w-8 place-items-center rounded-md bg-white/[0.06] ring-1 ring-inset ring-white/[0.07] text-sky-300 transition hover:bg-white/[0.1] disabled:cursor-not-allowed disabled:opacity-40"
-                        aria-label={`Download ${cloudSkin.filename} from cloud`}
-                        title="Download and apply this skin"
+                        aria-label={t("skin.downloadLabel", { file: cloudSkin.filename })}
+                        title={t("skin.downloadHint")}
                       >
                         {cloudBusy === `download:${slot}` ? (
                           <BusyDots />
@@ -901,10 +930,10 @@ function LibraryTab({
                       }`}
                     >
                       {cloudBusy === `upload:${slot}`
-                        ? "Uploading…"
+                        ? t("skin.uploading")
                         : cloudSkin
-                          ? "Replace"
-                          : "Upload"}
+                          ? t("skin.replaceShort")
+                          : t("skin.uploadShort")}
                       <input
                         type="file"
                         accept=".osk,.zip,application/zip"
@@ -923,8 +952,8 @@ function LibraryTab({
                         disabled={cloudBusy !== null}
                         onClick={() => onDeleteCloud(cloudSkin)}
                         className="grid h-8 w-8 place-items-center rounded-md bg-white/[0.06] ring-1 ring-inset ring-white/[0.07] text-rose-300 transition hover:bg-rose-500/15 disabled:cursor-not-allowed disabled:opacity-40"
-                        aria-label={`Delete ${cloudSkin.filename} from cloud`}
-                        title="Delete this cloud skin"
+                        aria-label={t("skin.deleteLabel", { file: cloudSkin.filename })}
+                        title={t("skin.deleteHint")}
                       >
                         {cloudBusy === `delete:${slot}` ? (
                           <BusyDots />
@@ -962,6 +991,7 @@ function SkinRow({
   badges?: ReactNode;
   onClick: () => void;
 }) {
+  const t = useT();
   return (
     <button
       type="button"
@@ -982,7 +1012,7 @@ function SkinRow({
         {badges}
       </span>
       <span className={`ml-2 shrink-0 text-xs ${active ? "font-medium text-slate-300" : "text-slate-500"}`}>
-        {loading ? "Loading…" : active ? "Active" : "Use"}
+        {loading ? t("common.loading") : active ? t("skin.active") : t("skin.use")}
       </span>
     </button>
   );
@@ -1022,6 +1052,7 @@ function OsuSkinsSection({
   disabled: boolean;
   onUse: (file: File) => Promise<void> | void;
 }) {
+  const t = useT();
   const [skins, setSkins] = useState<string[] | null>(null);
   const [query, setQuery] = useState("");
   const [busy, setBusy] = useState<string | null>(null);
@@ -1041,29 +1072,29 @@ function OsuSkinsSection({
         // Saying why beats an empty list: "osu! is not installed" and "your
         // Skins folder has nothing in it" need very different answers.
         setError(
-          value instanceof Error
-            ? value.message
-            : "Cascade could not read your osu! Skins folder.",
+          value instanceof Error ? value.message : t("skin.osuFolderFailed"),
         );
         setSkins([]);
       });
     return () => {
       live = false;
     };
-  }, [desktop]);
+  }, [desktop, t]);
 
   // Shown rather than hidden in the browser, so it is clear the feature exists
   // and where it lives, instead of the section silently not being there.
   if (!desktop) {
     return (
       <section>
-        <SectionHeading tip="The desktop app can read your osu! Skins folder and equip a skin without you finding the .osk.">
-          Skins in osu!
+        <SectionHeading tip={t("skin.osuDesktopInfo")}>
+          {t("skin.inOsu")}
         </SectionHeading>
         <EmptyState>
-          Only the Cascade desktop app can reach your osu! Skins folder. In the
-          browser, import an <code className="text-slate-400">.osk</code>{" "}
-          instead.
+          {withNode(
+            t("skin.osuDesktopOnly"),
+            "file",
+            <code className="text-slate-400">.osk</code>,
+          )}
         </EmptyState>
       </section>
     );
@@ -1075,9 +1106,7 @@ function OsuSkinsSection({
     try {
       await onUse(await osuReadSkin(name));
     } catch (value) {
-      setError(
-        value instanceof Error ? value.message : "Could not read that skin.",
-      );
+      setError(value instanceof Error ? value.message : t("skin.readFailed"));
     } finally {
       setBusy(null);
     }
@@ -1091,29 +1120,29 @@ function OsuSkinsSection({
   return (
     <section>
       <SectionHeading
-        tip="Reads straight from your osu! Skins folder. Only the mania pieces and hitsounds are copied, so even a very large skin loads quickly."
+        tip={t("skin.osuInfo")}
         action={
           skins && skins.length > 8 ? (
             <TextInput
               type="search"
               value={query}
-              placeholder="Search skins…"
-              aria-label="Search your osu! skins"
+              placeholder={t("skin.searchPlaceholder")}
+              aria-label={t("skin.searchLabel")}
               className="w-40 py-1 text-xs"
               onChange={(event) => setQuery(event.target.value)}
             />
           ) : undefined
         }
       >
-        Skins in osu!
+        {t("skin.inOsu")}
       </SectionHeading>
       {error && <p className="mb-2 text-[11px] text-rose-400">{error}</p>}
       {skins === null ? (
-        <EmptyState>Reading your osu! Skins folder…</EmptyState>
+        <EmptyState>{t("skin.osuReading")}</EmptyState>
       ) : skins.length === 0 ? (
-        <EmptyState>No installed skins were found.</EmptyState>
+        <EmptyState>{t("skin.osuNone")}</EmptyState>
       ) : shown.length === 0 ? (
-        <EmptyState>No skin matches “{query.trim()}”.</EmptyState>
+        <EmptyState>{t("skin.noMatch", { query: query.trim() })}</EmptyState>
       ) : (
         <div className="flex max-h-56 flex-col gap-1.5 overflow-y-auto pr-1">
           {shown.map((name) => (
@@ -1129,7 +1158,7 @@ function OsuSkinsSection({
                 onClick={() => void use(name)}
                 disabled={disabled || busy !== null}
               >
-                {busy === name ? "Loading…" : "Use"}
+                {busy === name ? t("common.loading") : t("skin.use")}
               </Button>
             </div>
           ))}
@@ -1143,15 +1172,16 @@ function stripSkinExtension(name: string): string {
   return name.replace(/\.(?:osk|zip)$/i, "");
 }
 
-function formatSavedDate(timestamp: number): string {
+/** The date in the interface language, or null if it cannot be formatted. */
+function formatSavedDate(timestamp: number, locale: string): string | null {
   try {
-    return new Intl.DateTimeFormat(undefined, {
+    return new Intl.DateTimeFormat(locale, {
       year: "numeric",
       month: "short",
       day: "numeric",
     }).format(timestamp);
   } catch {
-    return "saved locally";
+    return null;
   }
 }
 

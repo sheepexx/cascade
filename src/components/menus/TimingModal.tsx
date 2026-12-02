@@ -985,7 +985,7 @@ function PointRow({
               <Button className="px-2 py-1 text-xs" onClick={onMove}>
                 {t("timing.moveHere")}
               </Button>
-              <Button className="px-2 py-1 text-xs" onClick={onDuplicate}>
+              <Button className="px-2 py-1 text-xs" onClick={onDuplicate} data-sound="duplicate">
                 {t("common.duplicate")}
               </Button>
               <button

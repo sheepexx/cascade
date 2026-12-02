@@ -59,6 +59,46 @@ export type AiModDetail = {
   objects?: AiModObject[];
 };
 
+/**
+ * A file problem Cascade can put right by itself: the song re-encoded as an
+ * MP3 within the bitrate limit, or the background scaled and saved as a JPEG
+ * within the size limits. Every issue about the same file shares one fix.
+ */
+export type AiModFix = { kind: "audio" | "background"; file: string };
+
+export function aiModFixKey(fix: AiModFix): string {
+  return `${fix.kind}:${fix.file}`;
+}
+
+export type AiModFixFailure = "decode" | "encode" | "tooLarge";
+
+/** A fix under way (progress 0..1, or null when it can't be measured), or one that failed. */
+export type AiModFixProgress =
+  | { status: "working"; progress: number | null }
+  | { status: "failed"; reason: AiModFixFailure };
+
+/**
+ * An issue as it read when its fix was applied. Kept so its row can stay in
+ * place, with an Undo button, after the check stops reporting it.
+ */
+export type ResolvedAiModIssue = Pick<AiModIssue, "message" | "severity" | "category" | "diffId">;
+
+/** Identifies an issue's row across reports, which renumber their issues. */
+export function aiModRowId(issue: ResolvedAiModIssue): string {
+  return `${issue.severity}|${issue.category}|${issue.diffId ?? ""}|${issue.message}`;
+}
+
+/** An applied fix: the file before and after, so Undo can put it back. */
+export type ResolvedAiModFix = {
+  key: string;
+  kind: AiModFix["kind"];
+  issues: ResolvedAiModIssue[];
+  /** The row that followed these when the fix was applied; they stay just above it. Null when they were last. */
+  anchor: string | null;
+  before: { name: string; blob: Blob };
+  after: { name: string; blob: Blob };
+};
+
 export type AiModIssue = {
   rule?: string;
   id: string;
@@ -71,6 +111,7 @@ export type AiModIssue = {
   time?: number;
   count?: number;
   details?: AiModDetail[];
+  fix?: AiModFix;
 };
 
 export type AiModReport = {
@@ -332,8 +373,9 @@ export function runAiMod({
         add({ category: "Mapset", severity: "error", message: t("aimod.emptyFile", { file: name }) });
         continue;
       }
+      const songFix: AiModFix = { kind: "audio", file: name };
       if (facts.format !== "mp3" && facts.format !== "ogg") {
-        add({ category: "Mapset", severity: "error", message: t("aimod.songFormat", { file: name }) });
+        add({ category: "Mapset", severity: "error", message: t("aimod.songFormat", { file: name }), fix: songFix });
         continue;
       }
       const max = facts.format === "ogg" ? AIMOD_MAX_BITRATE_OGG_KBPS : AIMOD_MAX_BITRATE_KBPS;
@@ -343,6 +385,7 @@ export function runAiMod({
           category: "Mapset",
           severity: "error",
           message: t("aimod.bitrateHigh", { file: name, kbps: facts.bitrateKbps, max }),
+          fix: songFix,
         });
       else if (facts.bitrateKbps < AIMOD_MIN_BITRATE_KBPS)
         add({
@@ -363,6 +406,7 @@ export function runAiMod({
         add({ category: "Mapset", severity: "error", message: t("aimod.emptyFile", { file: name }) });
         continue;
       }
+      const backgroundFix: AiModFix = { kind: "background", file: name };
       if (facts.width !== null && facts.height !== null) {
         // Pixel sizes read as plain digits, without thousands separators.
         const size = { file: name, width: String(facts.width), height: String(facts.height) };
@@ -371,6 +415,7 @@ export function runAiMod({
             category: "Mapset",
             severity: "error",
             message: t("aimod.bgTooLarge", { ...size, maxWidth: String(AIMOD_BG_MAX.width), maxHeight: String(AIMOD_BG_MAX.height) }),
+            fix: backgroundFix,
           });
         if (facts.width < AIMOD_BG_MIN.width || facts.height < AIMOD_BG_MIN.height)
           add({
@@ -390,6 +435,7 @@ export function runAiMod({
           category: "Mapset",
           severity: "error",
           message: t("aimod.bgFileSize", { file: name, mb: formatMb(facts.bytes), max: formatUiNumber(AIMOD_BG_MAX_MB) }),
+          fix: backgroundFix,
         });
     }
   }

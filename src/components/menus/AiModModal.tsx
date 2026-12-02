@@ -1,12 +1,21 @@
 import { useEffect, useMemo, useState } from "react";
-import { ChevronDownIcon, ErrorIcon, WarningIcon } from "../ui/Icons";
+import { CheckIcon, ChevronDownIcon, ErrorIcon, UndoIcon, WarningIcon } from "../ui/Icons";
 import {
+  AIMOD_BG_MAX,
+  AIMOD_BG_MAX_MB,
   AIMOD_CATEGORIES,
+  AIMOD_MAX_BITRATE_KBPS,
+  aiModFixKey,
+  aiModRowId,
   formatAiModObjects,
   formatAiModTime,
   type AiModCategory,
+  type AiModFixFailure,
+  type AiModFixProgress,
   type AiModIssue,
   type AiModReport,
+  type ResolvedAiModFix,
+  type ResolvedAiModIssue,
 } from "../../lib/aimod";
 import { patternCorpus } from "../../lib/patternCorpus";
 import { InfoTip } from "../ui/Tooltip";
@@ -31,6 +40,53 @@ const TAB_LABELS: Record<Tab, MessageKey> = {
   Mapset: "aimodUi.tabMapset",
 };
 
+const FAILURE_LABELS: Record<AiModFixFailure, MessageKey> = {
+  decode: "aimodUi.fixFailedDecode",
+  encode: "aimodUi.fixFailedEncode",
+  tooLarge: "aimodUi.fixFailedTooLarge",
+};
+
+/** An issue still open, or one a fix took care of, kept in place with Undo. */
+type Row =
+  | { kind: "open"; issue: AiModIssue }
+  | { kind: "resolved"; fix: ResolvedAiModFix; issue: ResolvedAiModIssue };
+
+/**
+ * Open issues, errors first, with each applied fix's rows put back just above
+ * the row that followed them when it was applied. Rows are matched by
+ * content, since every report numbers its issues afresh. A group whose anchor
+ * is gone goes to the end of its severity.
+ */
+function mergeRows(open: AiModIssue[], fixes: ResolvedAiModFix[], inView: (issue: ResolvedAiModIssue) => boolean): Row[] {
+  const rows: Row[] = [...open]
+    .sort((a, b) => (a.severity === b.severity ? 0 : a.severity === "error" ? -1 : 1))
+    .map((issue) => ({ kind: "open", issue }));
+  let pending = fixes
+    .map((fix) => ({
+      fix,
+      group: fix.issues.filter(inView).map((issue): Row => ({ kind: "resolved", fix, issue })),
+    }))
+    .filter((entry) => entry.group.length > 0);
+  // A group can anchor on another group's row, so place them until none moves.
+  for (let placed = true; placed && pending.length; ) {
+    placed = false;
+    pending = pending.filter(({ fix, group }) => {
+      const at = fix.anchor === null ? rows.length : rows.findIndex((r) => aiModRowId(r.issue) === fix.anchor);
+      if (at < 0) return true;
+      rows.splice(at, 0, ...group);
+      placed = true;
+      return false;
+    });
+  }
+  for (const { group } of pending) {
+    const severity = group[0].issue.severity;
+    let end = rows.length;
+    while (end > 0 && rows[end - 1].issue.severity !== severity) end--;
+    rows.splice(end, 0, ...group);
+  }
+  return rows;
+}
+
 type Props = {
   open: boolean;
   onClose: () => void;
@@ -41,6 +97,12 @@ type Props = {
   onJump: (issue: AiModIssue, time?: number) => void;
   unsnappedCount: number;
   onResnap: () => void;
+  /** Viewers of a shared map can't change its files. */
+  canEdit: boolean;
+  fixProgress: Record<string, AiModFixProgress>;
+  resolvedFixes: ResolvedAiModFix[];
+  onResolve: (issue: AiModIssue, key: string, issues: ResolvedAiModIssue[], anchor: string | null) => void;
+  onUndo: (key: string) => void;
 };
 
 export function AiModModal({
@@ -53,6 +115,11 @@ export function AiModModal({
   onJump,
   unsnappedCount,
   onResnap,
+  canEdit,
+  fixProgress,
+  resolvedFixes,
+  onResolve,
+  onUndo,
 }: Props) {
   const t = useT();
   const [tab, setTab] = useState<Tab>("All");
@@ -89,20 +156,45 @@ export function AiModModal({
   }, [scoped]);
 
   const shown = useMemo(() => {
-    const list =
-      tab === "All" ? scoped : scoped.filter((i) => i.category === tab);
-    // Errors first, then warnings; keep stable order within a severity.
-    return [...list].sort((a, b) => {
-      if (a.severity !== b.severity) return a.severity === "error" ? -1 : 1;
-      return 0;
-    });
-  }, [scoped, tab]);
+    const inView = (issue: ResolvedAiModIssue) =>
+      (tab === "All" || issue.category === tab) &&
+      (allDifficulties || issue.diffId === undefined || issue.diffId === activeDiffId);
+    return mergeRows(scoped.filter(inView), resolvedFixes, inView);
+  }, [scoped, resolvedFixes, tab, allDifficulties, activeDiffId]);
 
   const ownPrefix = `[${activeDiffName}] `;
-  const label = (issue: AiModIssue) =>
+  const label = (issue: Pick<AiModIssue, "message">) =>
     !allDifficulties && issue.message.startsWith(ownPrefix)
       ? issue.message.slice(ownPrefix.length)
       : issue.message;
+
+  // Every issue the same fix settles, captured for its rows after it is
+  // applied, and the row below the last of them, which they will stay above.
+  const resolveSnapshot = (key: string) => {
+    const fixes = (row: Row) => row.kind === "open" && !!row.issue.fix && aiModFixKey(row.issue.fix) === key;
+    let last = -1;
+    shown.forEach((row, i) => {
+      if (fixes(row)) last = i;
+    });
+    const next = shown.slice(last + 1).find((row) => !fixes(row));
+    return {
+      issues: (report?.issues ?? [])
+        .filter((issue) => issue.fix && aiModFixKey(issue.fix) === key)
+        .map(({ message, severity, category, diffId }) => ({ message, severity, category, diffId })),
+      anchor: next ? aiModRowId(next.issue) : null,
+    };
+  };
+
+  const resolveHint = (issue: AiModIssue) =>
+    !canEdit
+      ? t("aimodUi.resolveViewOnly")
+      : issue.fix?.kind === "audio"
+        ? t("aimodUi.resolveAudioHint", { kbps: AIMOD_MAX_BITRATE_KBPS })
+        : t("aimodUi.resolveImageHint", {
+            width: String(AIMOD_BG_MAX.width),
+            height: String(AIMOD_BG_MAX.height),
+            mb: AIMOD_BG_MAX_MB,
+          });
 
   return (
     <Modal
@@ -216,7 +308,37 @@ export function AiModModal({
           </p>
         ) : (
           <ul className="-mx-2 flex flex-col divide-y divide-white/[0.05]">
-            {shown.map((issue) => {
+            {shown.map((row) => {
+              if (row.kind === "resolved") {
+                return (
+                  <li key={`${row.fix.key}|${aiModRowId(row.issue)}`} className="rounded-md">
+                    <div className="flex items-start gap-3 px-3 py-2 text-sm">
+                      <span className="mt-0.5 shrink-0 text-emerald-300" aria-hidden>
+                        <CheckIcon className="h-4 w-4" />
+                      </span>
+                      <span className="flex-1 text-slate-400">
+                        <span className="sr-only">{t("aimodUi.resolved")}: </span>
+                        {label(row.issue)}
+                      </span>
+                      <Button
+                        size="sm"
+                        variant="primary"
+                        className="shrink-0 gap-1.5 opacity-60 hover:opacity-100 focus-visible:opacity-100"
+                        disabled={!canEdit}
+                        title={canEdit ? t("aimodUi.undoHint") : t("aimodUi.resolveViewOnly")}
+                        onClick={() => onUndo(row.fix.key)}
+                      >
+                        <UndoIcon className="h-3.5 w-3.5" />
+                        {t("aimodUi.undo")}
+                      </Button>
+                    </div>
+                  </li>
+                );
+              }
+              const issue = row.issue;
+              const fixKey = issue.fix ? aiModFixKey(issue.fix) : null;
+              const fixState = fixKey ? fixProgress[fixKey] : undefined;
+              const fixing = fixState?.status === "working";
               const details = issue.details ?? [];
               const visible = expanded[issue.id] ?? 0;
               const isOpen = visible > 0;
@@ -275,7 +397,33 @@ export function AiModModal({
                         {formatAiModTime(issue.time)}
                       </button>
                     )}
+                    {fixKey && (
+                      <Button
+                        size="sm"
+                        variant="primary"
+                        className="shrink-0 tabular-nums"
+                        disabled={!canEdit || fixing}
+                        title={resolveHint(issue)}
+                        onClick={() => {
+                          const snapshot = resolveSnapshot(fixKey);
+                          onResolve(issue, fixKey, snapshot.issues, snapshot.anchor);
+                        }}
+                      >
+                        {!fixing
+                          ? t("aimodUi.resolve")
+                          : fixState.progress === null
+                            ? t("aimodUi.resolving")
+                            : t("aimodUi.resolvingProgress", {
+                                percent: Math.round(fixState.progress * 100),
+                              })}
+                      </Button>
+                    )}
                   </div>
+                  {fixState?.status === "failed" && (
+                    <p role="alert" className="px-3 pb-2 pl-10 text-xs text-red-300">
+                      {t(FAILURE_LABELS[fixState.reason], { mb: AIMOD_BG_MAX_MB })}
+                    </p>
+                  )}
                   {isOpen && (
                     <ul className="flex flex-col px-3 pb-2 pl-9">
                       {listed.map((d, i) => (

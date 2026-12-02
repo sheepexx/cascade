@@ -273,8 +273,6 @@ export type BackgroundScope = "mapset" | "difficulty";
 
 export type HitsoundSet = "normal" | "soft" | "drum";
 
-export const HITSOUND_SETS: HitsoundSet[] = ["normal", "soft", "drum"];
-
 export type HitsoundSkinSource = "visual" | "default" | "selected";
 
 export type HumanizeSettings = {

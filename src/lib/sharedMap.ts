@@ -5,7 +5,6 @@ import { loadMp3Encoder } from "./lameEncoder";
 import { computeMapStats } from "./mapStats";
 import { computeStarRating } from "./starRating";
 import {
-  deleteSharedAssets,
   deleteSharedUpload,
   getSharedAssetUrl,
   uploadSharedAsset,
@@ -298,38 +297,6 @@ export async function loadSharedMap(slug: string): Promise<SharedMap | null> {
   };
 }
 
-export async function listMySharedMaps(ownerId: string): Promise<SharedMap[]> {
-  const supabase = await getSupabase();
-  const { data, error } = await supabase
-    .from("shared_maps")
-    .select(
-      "slug,owner,title,artist,creator,data,audio_path,audio_paths,bg_path,card_path,key_counts,star_rating,length_ms,bpm,note_count,views,created_at",
-    )
-    .eq("owner", ownerId)
-    .order("created_at", { ascending: false });
-  if (error) throw new Error(error.message);
-  return ((data ?? []) as SharedRow[]).map((row) => ({
-    slug: row.slug,
-    owner: row.owner,
-    title: row.title,
-    artist: row.artist,
-    creator: row.creator,
-    data: row.data,
-    audioUrl: publicUrl(row.audio_path),
-    audioUrls: publicAudioUrls(row.audio_paths),
-    previewUrl: previewClipUrl(row.owner, row.slug),
-    backgroundUrl: publicUrl(row.bg_path),
-    cardUrl: publicUrl(row.card_path),
-    keyCounts: row.key_counts ?? [],
-    starRating: num(row.star_rating),
-    lengthMs: row.length_ms,
-    bpm: num(row.bpm),
-    noteCount: row.note_count ?? 0,
-    views: row.views ?? 0,
-    createdAt: row.created_at,
-  }));
-}
-
 export async function findSharedMapForProject(
   projectId: string,
 ): Promise<string | null> {
@@ -343,10 +310,6 @@ export async function findSharedMapForProject(
     .maybeSingle();
   if (error) throw new Error(error.message);
   return (data as { slug: string } | null)?.slug ?? null;
-}
-
-export async function unpublishSharedMap(slug: string): Promise<void> {
-  await deleteSharedAssets(slug);
 }
 
 export async function countSharedView(slug: string): Promise<void> {

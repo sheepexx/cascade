@@ -137,6 +137,31 @@ describe("file checks", () => {
     stale.audio["a.mp3"].blob = new Blob(["old"]);
     expect(messages({ files: stale }).some((m) => /kbps/.test(m))).toBe(false);
   });
+
+  describe("offer a fix", () => {
+    const fixes = (files: AiModFileFacts) =>
+      runAiMod({ meta, difficulties: [diff("Hard")], audioFiles, bgFiles, audioDurationMs: 110_000, files })
+        .issues.filter((i) => /kbps|MP3 or OGG|Background "/.test(i.message))
+        .map((i) => [i.message.slice(0, 24), i.fix ?? null]);
+
+    it("re-encoding a song over the bitrate or in another format", () => {
+      const song = { kind: "audio", file: "a.mp3" };
+      expect(fixes(facts({ bitrate: 320 }))).toEqual([[expect.any(String), song]]);
+      expect(fixes(facts({ format: "wav", bitrate: null }))).toEqual([[expect.any(String), song]]);
+    });
+
+    it("shrinking a background too large in pixels or in bytes, one fix for both", () => {
+      const found = fixes(facts({ width: 3840, height: 2160, bgBytes: 3 * 1024 * 1024 }));
+      expect(found).toHaveLength(2);
+      for (const [, fix] of found) expect(fix).toEqual({ kind: "background", file: "bg.jpg" });
+    });
+
+    it("not for what only a better source can fix", () => {
+      expect(fixes(facts({ bitrate: 96 }))).toEqual([[expect.any(String), null]]);
+      expect(fixes(facts({ width: 800, height: 450 }))).toEqual([[expect.any(String), null]]);
+      expect(fixes(facts({ width: 100, height: 100 }))).toEqual([[expect.any(String), null]]);
+    });
+  });
 });
 
 describe("settings shared across difficulties", () => {

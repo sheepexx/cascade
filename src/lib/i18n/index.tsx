@@ -22,12 +22,8 @@ import {
 } from "./core";
 
 export type {
-  Catalog,
   Locale,
-  LocaleOption,
   MessageKey,
-  PartialCatalog,
-  PluralSuffix,
   TranslateParams,
 } from "./core";
 

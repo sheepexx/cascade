@@ -7,8 +7,6 @@ export type DesktopUpdate = {
   notes: string | null;
 };
 
-export type UpdateStage = "idle" | "checking" | "ready" | "installing";
-
 let pending: {
   version: string;
   downloadAndInstall: () => Promise<void>;
@@ -35,8 +33,4 @@ export async function installDesktopUpdate(): Promise<void> {
   await pending.downloadAndInstall();
   const { relaunch } = await import("@tauri-apps/plugin-process");
   await relaunch();
-}
-
-export function hasPendingUpdate(): boolean {
-  return pending !== null;
 }

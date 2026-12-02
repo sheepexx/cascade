@@ -1,5 +1,6 @@
 import { PLAYHEAD_FROM_EDGE } from "../lib/playfieldGeometry";
 import { accentColour } from "../lib/theme";
+import { playUiSound } from "../lib/uiSounds";
 import {
   useCallback,
   useEffect,
@@ -585,7 +586,7 @@ export function ManiaEditor(props: ManiaEditorProps) {
     return from >= lo - 0.5 && to <= hi + 0.5;
   }, []);
 
-  const copySelection = useCallback((): Clip | null => {
+  const copyNotes = useCallback((): Clip | null => {
     const { notes, timingPoints } = propsRef.current;
     const selected = notes.filter((n) => selectedNoteIdsRef.current.has(n.id));
     if (!selected.length) {
@@ -609,6 +610,14 @@ export function ManiaEditor(props: ManiaEditorProps) {
     return clip;
   }, []);
 
+  // Shortcuts and buttons share these, so each sounds the same either way,
+  // and only when it did something.
+  const copySelection = useCallback((): Clip | null => {
+    const clip = copyNotes();
+    if (clip) playUiSound("copy");
+    return clip;
+  }, [copyNotes]);
+
   const deleteSelection = useCallback(() => {
     if (propsRef.current.readOnly) return;
     const ids = [...selectedNoteIdsRef.current];
@@ -619,8 +628,10 @@ export function ManiaEditor(props: ManiaEditorProps) {
 
   const cutSelection = useCallback(() => {
     if (propsRef.current.readOnly) return;
-    if (copySelection()) deleteSelection();
-  }, [copySelection, deleteSelection]);
+    if (!copyNotes()) return;
+    deleteSelection();
+    playUiSound("cut");
+  }, [copyNotes, deleteSelection]);
 
   /**
    * Run a transform over the selected notes and commit it, unless the result
@@ -728,6 +739,7 @@ export function ManiaEditor(props: ManiaEditorProps) {
     }
     if (clip.kind === "difficulty") {
       propsRef.current.onPasteDifficulty?.(clip);
+      playUiSound("paste");
       return;
     }
     const { timingPoints, view, keyCount, notes } = propsRef.current;
@@ -746,6 +758,7 @@ export function ManiaEditor(props: ManiaEditorProps) {
     if (!result.notes.length) return;
     propsRef.current.onAddNotes(result.notes);
     setSelection(new Set(result.notes.map((n) => n.id)));
+    playUiSound("paste");
   }, [setSelection]);
 
   /** Jumps to an osu! timestamp and selects the notes it names that are here. */
@@ -3328,6 +3341,7 @@ export function ManiaEditor(props: ManiaEditorProps) {
           <SelectionActionButton
             label={t("common.copy")}
             title={t("editor.copySelection")}
+            sound="none"
             onClick={copySelection}
           />
           <SelectionActionButton label={props.mobile ? t("patternImage.title") : t("editor.image")} title={t("editor.copyImage")} onClick={openPatternImage} />
@@ -3393,7 +3407,7 @@ export function ManiaEditor(props: ManiaEditorProps) {
           onRetime={retimeNote}
         />
       )}
-      {props.mobile && selectionCount > 0 && <div className="grid grid-cols-2 gap-2"><Button onClick={cutSelection} disabled={props.readOnly}>{t("mobile.cut")}</Button><Button onClick={() => setSelection(new Set())}>{t("mobile.clearSelection")}</Button></div>}
+      {props.mobile && selectionCount > 0 && <div className="grid grid-cols-2 gap-2"><Button onClick={cutSelection} disabled={props.readOnly} data-sound="none">{t("mobile.cut")}</Button><Button onClick={() => setSelection(new Set())}>{t("mobile.clearSelection")}</Button></div>}
       </EditorPanel>
 
       <EditorPanel mobile={props.mobile} open={mobilePanel === "clipboard"} title={t("mobile.clipboard")} onClose={closeMobilePanel}>
@@ -3424,6 +3438,7 @@ export function ManiaEditor(props: ManiaEditorProps) {
               <button
                 type="button"
                 onClick={paste}
+                data-sound="none"
                 disabled={props.readOnly || !props.onPasteDifficulty}
 className="h-6 rounded-md bg-white/[0.06] px-2 text-2xs font-medium text-slate-200 transition hover:bg-white/[0.1] disabled:opacity-40"
                 title={t("editor.addDifficultyTitle")}
@@ -3452,6 +3467,7 @@ className="h-6 rounded-md bg-white/[0.06] px-2 text-2xs font-medium text-slate-2
               <button
                 type="button"
                 onClick={paste}
+                data-sound="none"
                 disabled={props.readOnly}
 className="h-6 rounded-md bg-white/[0.06] px-2 text-2xs font-medium text-slate-200 transition hover:bg-white/[0.1] disabled:opacity-40"
                 title={t("editor.pasteAtPlayheadTitle")}

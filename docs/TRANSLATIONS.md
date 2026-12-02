@@ -66,6 +66,8 @@ translated everywhere it appears as prose.
 | Bewertungslinie | translated | For "judgement line". Some players say "Judgement Line". |
 | Diff / Diffs | kept English | Used in the project cards. |
 | Rate | kept English | Confirm against "Geschwindigkeit" in practice. |
+| Stage | kept English | In "Stage-Grafiken" in the skin window, for the column area osu! calls the stage. |
+| Lane Cover | kept English | Skin window toggle. "Spaltenabdeckung" is the literal alternative. |
 
 ### Russian
 
@@ -79,6 +81,8 @@ translated everywhere it appears as prose.
 | рецепторов | transliterated | For receptors. |
 | сложность | translated | For difficulty. Note the plural forms in `startModal.projectNote` use `сложность` / `сложности` / `сложностей`; a mapper may prefer the borrowed "дифф". |
 | линии судейства | translated | For judgement line. |
+| стейдж | transliterated | For the stage, in "Оформление стейджа" in the skin window. |
+| Перекрытие колонок | translated | For lane cover. Confirm against a borrowed "лейн-кавер". |
 
 ### Simplified Chinese
 
@@ -94,6 +98,8 @@ translated everywhere it appears as prose.
 | 判定线 | translated | Used for both the judgement line and, in `settings.hitPositionOffsetHint`, the receptors. Confirm that reads correctly. |
 | 变速 | translated | For playback rate. Distinct from SV, which stays English. |
 | 时间点 | translated | For timing points, and the Timing menu label. |
+| 舞台 | translated | For the stage, in the skin window. |
+| 轨道遮罩 | translated | For lane cover. |
 
 ### Brazilian Portuguese
 
@@ -108,6 +114,8 @@ translated everywhere it appears as prose.
 | notas longas | translated | Confirm against "LN", which is also common. |
 | Teste | translated | Tab label for Playtest. Confirm against keeping "Playtest". |
 | diff / diffs | kept English | In the project cards. |
+| stage | kept English | In "Imagens do stage" in the skin window. |
+| Lane cover | kept English | Skin window toggle. |
 
 ## Known gaps
 
@@ -117,8 +125,7 @@ render in English regardless of the selected language:
 - `src/App.tsx` beyond the top navigation and File menu: progress labels,
   notices and confirmation dialogs.
 - `BottomTimeline.tsx`.
-- `TimingModal`, `SvModal`, `ToolsModal`, `DifficultyModal`, `SkinModal`,
-  `AiModModal`, `MyMapsModal`, `PackBrowserModal`, `PresetBrowserModal`,
+- `TimingModal`, `SvModal`, `ToolsModal`, `DifficultyModal`, `AiModModal`, `MyMapsModal`, `PackBrowserModal`, `PresetBrowserModal`,
   `PublishPresetModal`, `FeedbackModal`, `ExportValidationModal`,
   `BackgroundScopeModal`.
 - `PackCreator` and its child components, `CommentsSidebar`,

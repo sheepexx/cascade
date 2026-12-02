@@ -190,6 +190,7 @@ export function TransportBar({
             <button
               type="button"
               onClick={() => copyValue(String(Math.round(currentTime)), "ms")}
+              data-sound="copy"
               className={`h-full cursor-pointer rounded-l-md pl-2.5 pr-1.5 font-medium transition duration-150 hover:bg-white/[0.06] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent/60 ${
                 copied === "ms" ? "text-accent" : "text-slate-50"
               }`}
@@ -209,6 +210,7 @@ export function TransportBar({
                   "timestamp",
                 );
               }}
+              data-sound="copy"
               className={`h-full cursor-pointer rounded-r-md pl-1.5 pr-2.5 transition duration-150 hover:bg-white/[0.06] hover:text-slate-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent/60 ${
                 copied === "timestamp" ? "text-accent" : "text-slate-400"
               }`}

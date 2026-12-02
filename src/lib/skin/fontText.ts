@@ -43,12 +43,6 @@ export function layoutFontText(
   return { glyphs, width: Math.max(0, x), height };
 }
 
-/** Whether every character of `text` has a glyph in the font. */
-export function fontCovers(font: SkinFont, text: string): boolean {
-  for (const char of text) if (!font.glyphs.has(glyphName(char))) return false;
-  return true;
-}
-
 /**
  * Draws laid-out text with its top-left at (x, y), each sprite unit `scale`
  * CSS pixels wide.

@@ -153,8 +153,3 @@ export function formatCorpusValue(key: WindowFeatureKey, value: number): string 
   if (key === "nps") return `${value.toFixed(1)} nps`;
   return `${Math.round(value * 100)}%`;
 }
-
-export function describeCorpusBucket(bucket: CorpusBucket): string {
-  const range = bucket.npsMax === null ? `${bucket.npsMin}+ nps` : `${bucket.npsMin}-${bucket.npsMax} nps`;
-  return `${bucket.maps} ranked ${bucket.keyCount}K maps at ${range} (${bucket.starMin}-${bucket.starMax} stars)`;
-}

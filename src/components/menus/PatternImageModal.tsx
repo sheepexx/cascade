@@ -34,7 +34,7 @@ export function PatternImageModal({ info, onClose }: { info: Parameters<typeof r
       .catch((error: unknown) => setStatus(String(error)));
   };
   return <Modal open onClose={onClose} title={t("patternImage.title")} width="max-w-xl" footer={<>
-    <Button variant="primary" disabled={!blob} onClick={() => void copy()}>{t("patternImage.copy")}</Button>
+    <Button variant="primary" disabled={!blob} onClick={() => void copy()} data-sound="copy">{t("patternImage.copy")}</Button>
     <Button disabled={!blob} onClick={download}>{t("patternImage.save")}</Button>
     <Button variant="ghost" onClick={onClose}>{t("common.close")}</Button>
   </>}>

@@ -81,10 +81,6 @@ export function patternToNotes(
     });
 }
 
-export function patternKeySpan(pattern: PatternNote[]): number {
-  return pattern.reduce((max, n) => Math.max(max, n.column + 1), 0);
-}
-
 function divisorFor(beats: number): number | null {
   for (const divisor of PATTERN_SNAP_DIVISORS) {
     const scaled = beats * divisor;

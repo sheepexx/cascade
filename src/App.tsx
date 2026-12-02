@@ -31,6 +31,7 @@ import { useTimelineEdits } from "./app/useTimelineEdits";
 import { useEditHistory } from "./app/useEditHistory";
 import { useNoteEditing } from "./app/useNoteEditing";
 import { useCollabSession } from "./app/useCollabSession";
+import { useAiModFixes } from "./app/useAiModFixes";
 import { useAppSettings } from "./app/useAppSettings";
 import {
   initialPlaytestState,
@@ -291,6 +292,8 @@ import { remapBookmarkLabels } from "./lib/bookmarks";
 
 /** Lane width for the skin dialog's playfield, independent of the user's own. */
 const SKIN_PREVIEW_SCALE = 0.7;
+/** How long editing has to pause before AiMod re-checks in the background. */
+const AIMOD_BACKGROUND_DELAY_MS = 2000;
 
 export default function App() {
   const {
@@ -1838,8 +1841,8 @@ export default function App() {
     void import("./lib/aimod").then(({ runAiMod }) => setAiModReport(runAiMod(input)));
   }, [audioFiles, bgFiles, aiModFiles]);
 
-  // The file checks need the audio and backgrounds read, which only happens
-  // while AiMod is open; the report fills them in once reading finishes.
+  // The file checks need the audio and backgrounds read; the report fills them
+  // in once reading finishes.
   useEffect(() => {
     if (modal !== "aimod") return;
     let cancelled = false;
@@ -1856,11 +1859,80 @@ export default function App() {
     };
   }, [modal, audioFiles, bgFiles, sampleFiles]);
 
+  // Fresh file facts re-run the check, and so does a swapped file: until its
+  // facts are read the check skips it, so a resolved issue leaves at once.
   useEffect(() => {
-    if (aiModFiles && modal === "aimod") runAiModCheck();
-    // Only fresh file facts should re-run the check here.
+    if (modal === "aimod") runAiModCheck();
+    // Only those should re-run the check here.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [aiModFiles]);
+  }, [aiModFiles, audioFiles, bgFiles]);
+
+  // AiMod also runs in the background so the header can flag errors without
+  // the dialog open. It waits for a pause in editing, then for an idle moment,
+  // and never runs during playback or a playtest, where it would cost frames.
+  useEffect(() => {
+    if (!hasProject || modal === "aimod" || audio.isPlaying || playtest.active) return;
+    let cancelled = false;
+    let idleId: number | null = null;
+    const idleWindow = window as typeof window & {
+      requestIdleCallback?: (callback: () => void, options?: { timeout: number }) => number;
+      cancelIdleCallback?: (id: number) => void;
+    };
+    const check = () => {
+      void Promise.all([import("./lib/aimodFiles"), import("./lib/aimod")])
+        .then(async ([{ collectAiModFileFacts }, { runAiMod }]) => {
+          const files = await collectAiModFileFacts(
+            audioFilesRef.current,
+            bgFilesRef.current,
+            sampleFilesRef.current,
+          );
+          if (cancelled) return;
+          setAiModFiles(files);
+          setAiModReport(
+            runAiMod({
+              meta: metaRef.current,
+              difficulties: difficultiesRef.current,
+              audioFiles: audioFilesRef.current,
+              bgFiles: bgFilesRef.current,
+              audioDurationMs: sourceDurationRef.current
+                ? Math.round(sourceDurationRef.current)
+                : undefined,
+              files,
+              sampleFiles: sampleFilesRef.current,
+            }),
+          );
+        })
+        .catch(() => {});
+    };
+    const timer = window.setTimeout(() => {
+      if (idleWindow.requestIdleCallback) idleId = idleWindow.requestIdleCallback(check, { timeout: 2000 });
+      else check();
+    }, AIMOD_BACKGROUND_DELAY_MS);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+      if (idleId !== null) idleWindow.cancelIdleCallback?.(idleId);
+    };
+  }, [hasProject, modal, audio.isPlaying, playtest.active, meta, difficulties, audioFiles, bgFiles, sampleFiles]);
+
+  // Another project's report must not flag this one.
+  useEffect(() => {
+    setAiModReport(null);
+  }, [localProjectId]);
+  const aiModErrors = hasProject ? (aiModReport?.errors ?? 0) : 0;
+
+  const { fixProgress, resolvedFixes, resolveAiModFix, undoAiModFix } = useAiModFixes({
+    audioFiles,
+    bgFiles,
+    audioFilesRef,
+    bgFilesRef,
+    setAudioFiles,
+    setBgFiles,
+    setDifficulties,
+    markStructural,
+    announceAssetChange,
+    canEditRef,
+  });
 
   const openAiMod = useCallback(() => {
     runAiModCheck();
@@ -3215,6 +3287,7 @@ export default function App() {
         notificationsError={notificationsError}
         notificationsLoading={notificationsLoading}
         openAiMod={openAiMod}
+        aiModErrors={aiModErrors}
         openInboxNotification={openInboxNotification}
         openMapCard={openMapCard}
         openSettings={openSettings}
@@ -4875,6 +4948,11 @@ export default function App() {
           onJump={handleAiModJump}
           unsnappedCount={aiModUnsnapped}
           onResnap={() => setConfirmResnap(true)}
+          canEdit={canEdit}
+          fixProgress={fixProgress}
+          resolvedFixes={resolvedFixes}
+          onResolve={(issue, key, issues, anchor) => void resolveAiModFix(issue, key, issues, anchor)}
+          onUndo={(key) => void undoAiModFix(key)}
         />
       )}
 

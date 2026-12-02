@@ -235,11 +235,6 @@ export function SectionHeading({
   );
 }
 
-/** A keyboard key, or a key combination split on "+". */
-export function Kbd({ children, className = "" }: { children: ReactNode; className?: string }) {
-  return <kbd className={`keycap ${className}`}>{children}</kbd>;
-}
-
 /**
  * Inputs are wells: darker than the surface they sit in, so a field reads as
  * a place to type and never as a button. Exported for the few hand-built

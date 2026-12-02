@@ -355,6 +355,22 @@ export function ErrorIcon({ className }: IconProps) {
   );
 }
 
+/** An exclamation mark in a ring: something here needs attention. */
+export function AlertIcon({ className }: IconProps) {
+  return (
+    <svg viewBox="0 0 24 24" aria-hidden="true" className={className}>
+      <circle cx={12} cy={12} r={9} stroke="currentColor" strokeWidth={2} fill="none" />
+      <path
+        d="M12 7.5v5.5M12 16.5v.01"
+        stroke="currentColor"
+        strokeWidth={2.4}
+        strokeLinecap="round"
+        fill="none"
+      />
+    </svg>
+  );
+}
+
 export function DiscordIcon({ className }: IconProps) {
   return (
     <svg

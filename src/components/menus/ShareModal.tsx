@@ -140,6 +140,7 @@ export function ShareModal({
                 <div className="flex items-center gap-2">
                   <TextInput value={publicUrl} readOnly className="flex-1" />
                   <Button
+                    data-sound="copy"
                     onClick={() => {
                       void navigator.clipboard.writeText(publicUrl).then(() => {
                         setCopied(true);

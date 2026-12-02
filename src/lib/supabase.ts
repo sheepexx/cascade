@@ -70,5 +70,3 @@ export function subscribeSupabase(
     if (channel && client) void client.removeChannel(channel);
   };
 }
-
-export const MAPS_BUCKET = "maps";

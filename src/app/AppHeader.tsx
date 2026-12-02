@@ -14,7 +14,8 @@ import type { SettingsTab } from "../components/menus/AppSettingsModal";
 import { NotificationInbox } from "../components/NotificationInbox";
 import { NowPlaying } from "../components/NowPlaying";
 import { HistoryPopover } from "../components/ui/HistoryPopover";
-import { LiveIcon, RedoIcon, SaveIcon, UndoIcon } from "../components/ui/Icons";
+import { AlertIcon, LiveIcon, RedoIcon, SaveIcon, UndoIcon } from "../components/ui/Icons";
+import { GameLogo, PictureIcon } from "../components/ui/GameLogo";
 import { Menu } from "../components/ui/Menu";
 import { CommentIcon, UsersIcon } from "../components/ui/StartIcons";
 import type { CollabStatus } from "../hooks/useCollab";
@@ -98,6 +99,7 @@ export function AppHeader({
   notificationsError,
   notificationsLoading,
   openAiMod,
+  aiModErrors,
   openInboxNotification,
   openMapCard,
   openSettings,
@@ -170,6 +172,8 @@ export function AppHeader({
   notificationsError: string | null;
   notificationsLoading: boolean;
   openAiMod: () => void;
+  /** Errors AiMod found in the mapset; above zero, AiMod is marked. */
+  aiModErrors: number;
   openInboxNotification: (notification: InboxNotification) => void;
   openMapCard: (start?: MapCardPresetOption | null) => void;
   openSettings: (tab?: SettingsTab) => void;
@@ -203,6 +207,14 @@ export function AppHeader({
   // Laid out by its own width: the panel layout may give it less than the
   // window, beside another panel.
   const { ref: headerRef, width: headerWidth, uimd: md, uilg: lg, uixl: xl } = useElementBreakpoints<HTMLElement>();
+  const aiModAlertLabel = t("aimodUi.headerErrors", { count: aiModErrors });
+  const aiModAlert =
+    aiModErrors > 0 ? (
+      <>
+        <AlertIcon className="ml-1 inline-block h-3.5 w-3.5 -translate-y-px align-middle text-red-400" />
+        <span className="sr-only">{aiModAlertLabel}</span>
+      </>
+    ) : null;
   // Squeezed beside another panel, only File stays out; the rest joins More.
   const compactNav = !rail && headerWidth < 720;
   if (phone) return <>
@@ -262,27 +274,32 @@ export function AppHeader({
         { separator: true },
         {
           label: t("file.exportOsu"),
+          lead: <GameLogo game="osu" />,
           disabled: !canExport,
           onClick: handleExportOsu,
         },
         {
           label: t("file.exportOsz"),
+          lead: <GameLogo game="osu" />,
           disabled: !canExport || exporting,
           onClick: handleExportOsz,
         },
         {
           label: t("file.exportSm"),
+          lead: <GameLogo game="etterna" />,
           disabled: !canExport,
           onClick: handleExportSm,
         },
         {
           label: t("file.exportQp"),
+          lead: <GameLogo game="quaver" />,
           disabled: !canExport || exporting || !hasQuaverDifficulty,
           title: !hasQuaverDifficulty ? t("app.quaverKeys") : undefined,
           onClick: handleExportQp,
         },
         {
           label: t("file.exportMcz"),
+          lead: <GameLogo game="malody" />,
           disabled: !canExport || exporting || !hasMalodyDifficulty,
           title: !hasMalodyDifficulty
             ? t("malody.maxKeys", { count: MALODY_MAX_KEYS })
@@ -291,6 +308,7 @@ export function AppHeader({
         },
         {
           label: t("file.exportBackground"),
+          lead: <PictureIcon className="h-4 w-4 text-slate-400" />,
           disabled: !hasBackground,
           title: hasBackground ? undefined : t("file.exportBackgroundNone"),
           onClick: handleExportBackground,
@@ -433,8 +451,13 @@ export function AppHeader({
               <MenuButton active={modal === "tools"} onClick={() => setModal("tools")}>
                 {t("nav.tools")}
               </MenuButton>
-              <MenuButton active={modal === "aimod"} onClick={openAiMod}>
+              <MenuButton
+                active={modal === "aimod"}
+                onClick={openAiMod}
+                title={aiModErrors > 0 ? aiModAlertLabel : undefined}
+              >
                 {t("nav.aiMod")}
+                {aiModAlert}
               </MenuButton>
               {appSettings.showPatternTools && (
                 <MenuButton active={modal === "presets"} onClick={() => setModal("presets")}>
@@ -478,7 +501,12 @@ export function AppHeader({
             </div>
             <div className={rail || xl ? "hidden" : ""}>
               <Menu
-                label={t("nav.more")}
+                label={
+                  <>
+                    {t("nav.more")}
+                    {aiModAlert}
+                  </>
+                }
                 items={[
                   ...(compactNav
                     ? [
@@ -495,7 +523,12 @@ export function AppHeader({
                     label: t("nav.tools"),
                     onClick: () => setModal("tools"),
                   },
-                  { label: t("nav.aiMod"), onClick: openAiMod },
+                  {
+                    label: t("nav.aiMod"),
+                    onClick: openAiMod,
+                    icon: aiModAlert,
+                    title: aiModErrors > 0 ? aiModAlertLabel : undefined,
+                  },
                   ...(appSettings.showPatternTools
                     ? [
                         {

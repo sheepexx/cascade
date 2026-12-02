@@ -162,6 +162,27 @@ export function idleBeat(now: number, bpm: number): MenuBeat {
   return { length, index, phase: now - index * length, meter: 4, point: -1 };
 }
 
+/**
+ * Merges pairs of beats while the tempo is at or above `maxBpm`, so motion
+ * that moves on every beat stays readable on very fast songs: with 500, a
+ * 500 BPM song moves at 250 and a 1000 BPM one at 250 too. Index and phase
+ * are recounted on the merged grid, and every merged beat starts on an even
+ * beat of the original, so the bar lines stay on it.
+ */
+export function foldBeat<T extends MenuBeat>(beat: T, maxBpm: number): T {
+  if (!(beat.length > 0) || !(maxBpm > 0)) return beat;
+  let factor = 1;
+  while (60000 / (beat.length * factor) >= maxBpm) factor *= 2;
+  if (factor === 1) return beat;
+  const index = Math.floor(beat.index / factor);
+  return {
+    ...beat,
+    length: beat.length * factor,
+    index,
+    phase: (beat.index - index * factor) * beat.length + beat.phase,
+  };
+}
+
 export const FLASH_FADE_IN_MS = 65;
 const AMPLITUDE_DEAD_ZONE = 0.25;
 const ALPHA_MULTIPLIER = (1 - AMPLITUDE_DEAD_ZONE) / 0.55;

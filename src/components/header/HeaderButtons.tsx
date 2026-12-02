@@ -35,15 +35,18 @@ export function MenuButton({
   children,
   onClick,
   active = false,
+  title,
 }: {
   children: ReactNode;
   onClick: () => void;
   active?: boolean;
+  title?: string;
 }) {
   return (
     <button
       type="button"
       onClick={onClick}
+      title={title}
       aria-pressed={active}
       className={`h-7 rounded-md px-2.5 text-sm transition duration-[var(--motion-quick)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/60 ${
         active
@@ -79,23 +82,3 @@ export function IconButton({
     </button>
   );
 }
-
-export function ChevronIcon({ flipped }: { flipped: boolean }) {
-  return (
-    <svg
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth={2}
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      aria-hidden
-      className={`h-4 w-4 transition-transform duration-200 ${
-        flipped ? "rotate-180" : ""
-      }`}
-    >
-      <path d="M15 5 8 12l7 7" />
-    </svg>
-  );
-}
-

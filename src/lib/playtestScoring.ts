@@ -67,7 +67,3 @@ export function scoreFromResults(results: HitResult[]): number {
   for (const result of results) counts[result.judgement] += 1;
   return scoreFromCounts(counts);
 }
-
-export function initialCounts(): JudgementCounts {
-  return emptyJudgementCounts();
-}

@@ -16,6 +16,7 @@ import {
   beatShape,
   flashPeak,
   flashSides,
+  foldBeat,
   idleBeat,
   type MenuBeat,
 } from "../lib/menuPulse";
@@ -947,8 +948,15 @@ function measure(panels: number) {
 }
 
 const HOVER_FALLBACK_MS = 300;
+// At this tempo and above the icons jump on every other beat (500 BPM jumps
+// at 250, 1000 at 250), since a jump per beat is too fast to read.
+const ICON_MAX_BPM = 500;
 
 type MusicRef = { readonly current: MenuMusic };
+
+function iconBeat(music: MenuMusic, now: number): BeatClock {
+  return foldBeat(beatClock(music, now), ICON_MAX_BPM);
+}
 
 function BeatIcon({
   musicRef,
@@ -967,14 +975,14 @@ function BeatIcon({
     if (!node || reduceMotion() || (!hovered && !bounceRef.current)) return;
     const bounce = (bounceRef.current ??= new BeatBounce());
     const start = performance.now();
-    const clock = hovered ? beatClock(musicRef.current, start) : null;
+    const clock = hovered ? iconBeat(musicRef.current, start) : null;
     let lastBeat = clock?.index ?? null;
     if (hovered) bounce.hover(start, clock ? clock.length - clock.phase : HOVER_FALLBACK_MS, beatIntensity(musicRef.current, start, clock?.length ?? HOVER_FALLBACK_MS));
     else bounce.leave(start);
     let raf = 0;
     const tick = (time: number) => {
       if (hovered) {
-        const beat = beatClock(musicRef.current, time);
+        const beat = iconBeat(musicRef.current, time);
         if (beat && beat.index !== lastBeat) {
           if (lastBeat !== null) bounce.beat(time - beat.phase, beat.length, beatIntensity(musicRef.current, time, beat.length), time);
           lastBeat = beat.index;

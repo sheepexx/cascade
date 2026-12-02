@@ -33,11 +33,14 @@ export function SelectionActionButton({
   label,
   title,
   danger = false,
+  sound,
   onClick,
 }: {
   label: string;
   title: string;
   danger?: boolean;
+  /** The UI sound a click plays; "none" when the action plays its own. */
+  sound?: string;
   onClick: () => void;
 }) {
   return (
@@ -45,6 +48,7 @@ export function SelectionActionButton({
       type="button"
       title={title}
       onClick={onClick}
+      data-sound={sound ?? (danger ? "danger" : undefined)}
       className={`h-6 rounded-md px-2 text-xs font-medium transition ${
         danger
           ? "text-rose-300 hover:bg-rose-500/15 hover:text-rose-200"

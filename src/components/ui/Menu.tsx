@@ -18,6 +18,12 @@ export type MenuItem =
       hint?: string;
       title?: string;
       danger?: boolean;
+      /** Drawn before the label, such as the logo of the game a format is for. */
+      lead?: ReactNode;
+      /** Drawn right after the label, such as a mark that something needs attention. */
+      icon?: ReactNode;
+      /** The UI sound a click plays, when it isn't the plain click. */
+      sound?: string;
     }
   | { separator: true };
 
@@ -192,6 +198,7 @@ export function Menu({
                   role="menuitem"
                   disabled={item.disabled}
                   title={item.title}
+                  data-sound={item.sound ?? (item.danger ? "danger" : undefined)}
                   onClick={() => {
                     setOpen(false);
                     item.onClick();
@@ -200,7 +207,15 @@ export function Menu({
                     item.danger ? "text-rose-300" : "text-slate-200"
                   }`}
                 >
-                  <span className="truncate">{item.label}</span>
+                  {item.lead || item.icon ? (
+                    <span className="flex min-w-0 items-center gap-2">
+                      {item.lead && <span className="flex shrink-0 items-center">{item.lead}</span>}
+                      <span className="truncate">{item.label}</span>
+                      {item.icon}
+                    </span>
+                  ) : (
+                    <span className="truncate">{item.label}</span>
+                  )}
                   {item.hint && (
                     <span className="shrink-0 font-mono text-2xs text-slate-500">
                       {item.hint}

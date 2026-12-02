@@ -44,30 +44,6 @@ function Group({
   );
 }
 
-export function SkeletonText({
-  lines = 3,
-  className = "",
-  label,
-}: {
-  lines?: number;
-  className?: string;
-  label?: string;
-}) {
-  return (
-    <Group label={label} className={`flex flex-col gap-2 ${className}`}>
-      {range(lines).map((i) => (
-        <Skeleton
-          key={i}
-          step={i}
-          className={`h-3 rounded ${
-            i === lines - 1 ? "w-2/5" : i % 2 ? "w-3/5" : "w-4/5"
-          }`}
-        />
-      ))}
-    </Group>
-  );
-}
-
 /** Placeholder rows for the map and project lists: artwork then two lines. */
 export function SkeletonListRows({
   count = 4,

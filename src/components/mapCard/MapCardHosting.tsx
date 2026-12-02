@@ -45,6 +45,7 @@ function CopyField({ label, value }: { label: string; value: string }) {
         <Button
           variant={state === "copied" ? "primary" : "ghost"}
           onClick={() => void copy()}
+          data-sound="copy"
           className="flex shrink-0 items-center gap-1.5 whitespace-nowrap border border-white/10 py-1.5 text-xs"
         >
           {state === "copied" ? (

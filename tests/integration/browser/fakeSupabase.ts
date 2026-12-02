@@ -287,5 +287,3 @@ export function subscribeSupabase(
     if (channel) void client.removeChannel(channel as unknown as FakeChannel);
   };
 }
-
-export const MAPS_BUCKET = "maps";

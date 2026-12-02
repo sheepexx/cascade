@@ -1,5 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { holdConfirmDuration } from "../../lib/interfaceFeel";
+import { playUiSound } from "../../lib/uiSounds";
+
+/** Ticks while holding come no closer together than this. */
+const TICK_SPACING_MS = 40;
 
 type Props = {
   onConfirm: () => void;
@@ -27,6 +31,7 @@ export function HoldToDelete({
   const [holding, setHolding] = useState(false);
   const rafRef = useRef<number | null>(null);
   const startedRef = useRef(0);
+  const lastTickRef = useRef(0);
   const firedRef = useRef(false);
 
   const cancel = useCallback(() => {
@@ -42,14 +47,21 @@ export function HoldToDelete({
     if (disabled || firedRef.current || rafRef.current != null) return;
     setHolding(true);
     startedRef.current = performance.now();
+    lastTickRef.current = 0;
     const tick = (now: number) => {
       const t = Math.min(1, (now - startedRef.current) / hold);
       setProgress(t);
+      // A tick that climbs and swells as the bar fills, so the hold is heard.
+      if (t < 1 && now - lastTickRef.current >= TICK_SPACING_MS) {
+        lastTickRef.current = now;
+        playUiSound("holdTick", t);
+      }
       if (t >= 1) {
         rafRef.current = null;
         firedRef.current = true;
         setHolding(false);
         setProgress(0);
+        playUiSound("holdConfirm");
         onConfirm();
         window.setTimeout(() => {
           firedRef.current = false;

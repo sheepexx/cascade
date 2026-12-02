@@ -23,7 +23,6 @@ export const BEATMAPSET_TYPES = [
   "guest",
   "nominated",
 ] as const;
-export type BeatmapsetType = (typeof BEATMAPSET_TYPES)[number];
 
 const CACHE_SECONDS = 600;
 const MAX_PAGE = 50;

@@ -275,23 +275,6 @@ export const adminListUserReports = (status: "open" | "resolved" | null = "open"
 export const adminResolveUserReport = (id: string) =>
   call<void>("admin_resolve_user_report", { p_report: id });
 
-/**
- * Applies a relationship change to a card the UI already holds, so buttons
- * update at once and the server's answer only has to confirm it.
- */
-export function withRelationship<T extends ProfileCard>(card: T, relationship: Relationship): T {
-  return { ...card, relationship };
-}
-
-/** Unicode regional-indicator flag for an ISO country code, or "" if invalid. */
-export function countryFlag(code: string | null | undefined): string {
-  if (!code || !/^[A-Za-z]{2}$/.test(code)) return "";
-  const upper = code.toUpperCase();
-  return String.fromCodePoint(
-    ...[...upper].map((c) => 0x1f1e6 + c.charCodeAt(0) - 65),
-  );
-}
-
 /** osu!'s own flag artwork for a country (the same images osu! profiles use). */
 export function countryFlagUrl(code: string | null | undefined): string | null {
   if (!code || !/^[A-Za-z]{2}$/.test(code)) return null;

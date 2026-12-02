@@ -162,7 +162,6 @@ export type MapCardConfig = {
 export const MAP_CARD_BLUR_MAX = 24;
 export const MAP_CARD_OVERLAY_MAX = 0.9;
 export const MAP_CARD_PRESET_NAME_MAX = 40;
-export const MAP_CARD_PRESET_LIMIT = 50;
 
 const ALL_STATS = Object.fromEntries(
   MAP_CARD_STATS.map((stat) => [stat, true]),

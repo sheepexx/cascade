@@ -658,12 +658,3 @@ export function checkRankingCriteria(difficulties: Difficulty[], audioDurationMs
 export function difficultyTier(difficulty: Difficulty): Tier {
   return tierOf(difficulty);
 }
-
-export const CRITERIA_UNCHECKED = [
-  "Whether every note matches an audible sound",
-  "Playstyle and N+1 tagging",
-  "Musical phrasing pauses in long streams",
-  "Bracket, split-jumptrill and chordstream density guidance",
-  "Slider velocity gimmick reaction times",
-  "Hitsound and keysound balance",
-];

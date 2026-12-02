@@ -692,6 +692,7 @@ function DiffRow({
             onCopy();
           }}
           title={t("diffSidebar.copyTitle")}
+          data-sound="copy"
           className="rounded px-1 py-0.5 text-2xs text-slate-400 transition hover:bg-white/[0.07] hover:text-slate-100"
         >
           {t("common.copy")}
@@ -701,6 +702,7 @@ function DiffRow({
             e.stopPropagation();
             onDuplicate();
           }}
+          data-sound="duplicate"
           className="rounded px-1 py-0.5 text-2xs text-slate-400 transition hover:bg-white/[0.07] hover:text-slate-100"
         >
           {t("common.duplicate")}
@@ -788,10 +790,10 @@ function PhoneDiffActions({
       <button type="button" onClick={() => setDraft(difficulty.name)} className={PHONE_ACTION_CLASS}>
         {t("common.rename")}
       </button>
-      <button type="button" onClick={onCopy} title={t("diffSidebar.copyTitle")} className={PHONE_ACTION_CLASS}>
+      <button type="button" onClick={onCopy} title={t("diffSidebar.copyTitle")} data-sound="copy" className={PHONE_ACTION_CLASS}>
         {t("common.copy")}
       </button>
-      <button type="button" onClick={onDuplicate} className={PHONE_ACTION_CLASS}>
+      <button type="button" onClick={onDuplicate} data-sound="duplicate" className={PHONE_ACTION_CLASS}>
         {t("common.duplicate")}
       </button>
       <button

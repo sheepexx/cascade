@@ -4,8 +4,6 @@ export const SEEK_EASE_PER_SECOND = 18;
 export const SCRUB_EASE_PER_SECOND = 30;
 export const SEEK_SETTLE_MS = 0.4;
 
-export type SeekVisualClock = ReturnType<typeof createSeekVisualClock>;
-
 function transitionEase(transition: AudioSeekTransition): number {
   if (transition === "smooth") return SEEK_EASE_PER_SECOND;
   if (transition === "scrub") return SCRUB_EASE_PER_SECOND;

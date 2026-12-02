@@ -65,6 +65,7 @@ export function MapCardExport({
         <Button
           variant="primary"
           onClick={onCopy}
+          data-sound="copy"
           disabled={!ready || busy}
           className="flex items-center justify-center gap-2 py-2.5"
         >
