@@ -7,7 +7,7 @@
  * the middle. The default reproduces the classic arrangement: the top bar
  * across the whole window, the difficulty list and its stats down the left,
  * then the playback bar, the timeline and the skillset graph around the
- * playfield.
+ * playfield, and a cloud map's comments beside it on the right.
  */
 
 export const DOCK_PANELS = [
@@ -17,6 +17,7 @@ export const DOCK_PANELS = [
   "info",
   "skillsets",
   "timeline",
+  "comments",
 ] as const;
 
 export type DockPanelId = (typeof DOCK_PANELS)[number];
@@ -34,6 +35,7 @@ export const DEFAULT_DOCK_LAYOUT: DockLayout = {
     { edge: "top", panels: ["transport"] },
     { edge: "bottom", panels: ["timeline"] },
     { edge: "bottom", panels: ["skillsets"] },
+    { edge: "right", panels: ["comments"] },
   ],
 };
 

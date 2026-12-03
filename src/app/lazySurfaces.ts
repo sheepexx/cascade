@@ -10,8 +10,8 @@ export const loadEditorWorkspace = () => import("../components/EditorWorkspace")
 export const BottomTimeline = lazyWithPreload(() =>
   loadEditorWorkspace().then((m) => ({ default: m.BottomTimeline })),
 );
-export const CommentsSidebar = lazyWithPreload(() =>
-  loadEditorWorkspace().then((m) => ({ default: m.CommentsSidebar })),
+export const CommentsPanel = lazyWithPreload(() =>
+  loadEditorWorkspace().then((m) => ({ default: m.CommentsPanel })),
 );
 export const DifficultySidebar = lazyWithPreload(() =>
   loadEditorWorkspace().then((m) => ({ default: m.DifficultySidebar })),
@@ -200,7 +200,7 @@ export function preloadLazyChunks(): Promise<unknown> {
   const first = Promise.allSettled(
     [
       BottomTimeline,
-      CommentsSidebar,
+      CommentsPanel,
       DifficultySidebar,
       DifficultyInfo,
       ManiaEditor,

@@ -11,6 +11,7 @@ import { type AudioSeekSignal, type AudioSeekTransition } from "../../lib/audioS
 import type { EditorViewportChannel } from "../../lib/editorViewport";
 import type { EditorTool } from "../../lib/placementTool";
 import type { PlaytestScoreStore } from "../../lib/playtestScoreStore";
+import type { OsuTimestamp } from "../../lib/osuTimestamp";
 
 /**
  * Types the editor's component and its hooks share.
@@ -187,6 +188,8 @@ export type MobileEditorControls = {
   cut: () => void;
   paste: () => void;
   delete: () => void;
+  /** Jumps to an osu! timestamp and selects the notes it names, as pasting one does. */
+  goToTimestamp: (stamp: OsuTimestamp) => void;
 };
 
 export type DragState = {

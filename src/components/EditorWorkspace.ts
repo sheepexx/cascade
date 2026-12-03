@@ -1,5 +1,5 @@
 export { BottomTimeline } from "./BottomTimeline";
-export { CommentsSidebar } from "./CommentsSidebar";
+export { CommentsPanel } from "./comments/CommentsPanel";
 export { DifficultyInfo, DifficultySidebar } from "./DifficultySidebar";
 export { ManiaEditor } from "./ManiaEditor";
 export { PlaytestNpsGraph } from "./PlaytestNpsGraph";

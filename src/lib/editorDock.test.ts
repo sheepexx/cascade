@@ -33,6 +33,7 @@ const SIZES: Record<DockPanelId, Record<DockOrientation, Omit<DockSize, "visible
   info: { horizontal: { cross: 90, length: 420 }, vertical: { cross: 240, length: 200 } },
   skillsets: { horizontal: { cross: 48, length: null }, vertical: { cross: 56, length: null } },
   timeline: { horizontal: { cross: 96, length: null }, vertical: { cross: 96, length: null } },
+  comments: { horizontal: { cross: 280, length: null }, vertical: { cross: 336, length: null } },
 };
 
 const sizeOf =
@@ -59,7 +60,8 @@ describe("normalizeDockLayout", () => {
     });
     const all = layout.strips.flatMap((s) => s.panels);
     expect(all.sort()).toEqual([...DOCK_PANELS].sort());
-    expect(layout.strips[0]).toEqual({ edge: "right", panels: ["timeline"] });
+    // The missing comments join it, as the default has them on the right.
+    expect(layout.strips[0]).toEqual({ edge: "right", panels: ["timeline", "comments"] });
     expect(layout.strips.every((s) => s.panels.length > 0)).toBe(true);
     // The missing transport joins the existing top strip, as the default has it on top.
     expect(locatePanel(layout, "transport")?.edge).toBe("top");
@@ -68,7 +70,8 @@ describe("normalizeDockLayout", () => {
 
 describe("computeDock", () => {
   it("reproduces the classic arrangement", () => {
-    const g = computeDock(DEFAULT_DOCK_LAYOUT, FRAME, sizeOf());
+    // Comments start closed.
+    const g = computeDock(DEFAULT_DOCK_LAYOUT, FRAME, sizeOf(["comments"]));
     expect(g.panels.header.rect).toEqual({ x: 0, y: 0, w: 1600, h: 52 });
     expect(g.panels.difficulties.rect.x).toBe(0);
     expect(g.panels.difficulties.rect.y).toBe(52);
@@ -79,6 +82,12 @@ describe("computeDock", () => {
     expect(g.panels.timeline.rect).toEqual({ x: 240, y: 900 - 96, w: 1360, h: 96 });
     expect(g.panels.skillsets.rect.y).toBe(900 - 96 - 48);
     expect(g.center).toEqual({ x: 240, y: 96, w: 1360, h: 900 - 96 - 96 - 48 });
+  });
+
+  it("opens the comments on the right, between the bars", () => {
+    const g = computeDock(DEFAULT_DOCK_LAYOUT, FRAME, sizeOf());
+    expect(g.panels.comments.rect).toEqual({ x: 1600 - 336, y: 96, w: 336, h: 900 - 96 - 96 - 48 });
+    expect(g.center.w).toBe(1360 - 336);
   });
 
   it("gives hidden panels no room but a place", () => {
@@ -97,7 +106,7 @@ describe("computeDock", () => {
       ],
     });
     // The restored transport shares the header's strip, so only that is above it.
-    const g = computeDock(layout, FRAME, sizeOf());
+    const g = computeDock(layout, FRAME, sizeOf(["comments"]));
     expect(g.panels.info.rect.h).toBe(900 - 52);
   });
 
@@ -140,7 +149,7 @@ describe("drops", () => {
   });
 
   it("reads the pointer: window edge, panel ends, panel middle, playfield edge", () => {
-    const g = computeDock(DEFAULT_DOCK_LAYOUT, FRAME, sizeOf());
+    const g = computeDock(DEFAULT_DOCK_LAYOUT, FRAME, sizeOf(["comments"]));
     expect(dockDropAt(g, FRAME, "timeline", 1590, 450)).toEqual({ kind: "edge", edge: "right", outer: true });
     // The transport spans x 240..1600; its first quarter inserts before it.
     expect(dockDropAt(g, FRAME, "timeline", 260, 70)).toEqual({ kind: "insert", target: "transport", after: false });

@@ -411,6 +411,12 @@ them. Discord stays off until it is configured: see
 [docs/DISCORD_SETUP.md](docs/DISCORD_SETUP.md), and
 [docs/ACCOUNTS.md](docs/ACCOUNTS.md) for how accounts work.
 
+Migration `0050_comment_discussions.sql` turns map comments into modding
+discussions: praise, suggestions, problems and mappers' notes, posts without a
+timestamp, votes, resolve and reopen lines, and reviews. Apply it before
+deploying the site. Builds from before it keep working with it; the new site
+without it still posts plain timeline suggestions and says what needs it.
+
 Migration `0045_message_reactions.sql` adds reactions to messages. The app
 works on either side of it; reactions start working once it is applied.
 

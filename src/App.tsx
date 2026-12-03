@@ -97,7 +97,7 @@ import type { AudioSeekTransition } from "./lib/audioSeek";
 import { createEditorViewportChannel } from "./lib/editorViewport";
 import {
   loadEditorWorkspace,
-  CommentsSidebar,
+  CommentsPanel,
   PlaytestOverlay,
   PlaytestRunStats,
   TransportBar,
@@ -156,7 +156,11 @@ import {
 import type { BookmarkLoopState, ModalId, OsuEntry } from "./app/appTypes";
 import { MusicNoteIcon, UserIcon } from "./components/ui/Icons";
 import { difficultyRate } from "./lib/rateChange";
-import type { Comment } from "./lib/comments";
+import { useProjectComments } from "./app/useProjectComments";
+import type { CommentFocus } from "./components/comments/CommentsPanel";
+import { KIND_STYLE } from "./components/comments/kindStyles";
+import { CommentIcon } from "./components/ui/StartIcons";
+import { HEADER_BADGE, HEADER_BADGE_QUIET, BadgeCount } from "./components/header/HeaderButtons";
 import type { AiModFileFacts } from "./lib/aimodFiles";
 import type { SampleFile } from "./lib/mapSamples";
 import type { PatternNote } from "./lib/patterns";
@@ -166,7 +170,7 @@ import { type ValidationResult } from "./lib/validation";
 import { Button, Field, NumberInput } from "./components/ui/Controls";
 import { TimedNotification } from "./components/ui/TimedNotification";
 import { pushClip } from "./lib/clipboardStore";
-import { formatOsuTimestamp } from "./lib/osuTimestamp";
+import { formatOsuTimestamp, type OsuTimestamp } from "./lib/osuTimestamp";
 import { CommandPalette } from "./components/ui/CommandPalette";
 import { VolumeRings, type VolumeMeter } from "./components/ui/VolumeRings";
 import { SessionIntro } from "./components/ui/SessionIntro";
@@ -534,21 +538,21 @@ export default function App() {
 
   const [myRole, setMyRole] = useState<AccessRole>(null);
   const [commentsOpen, setCommentsOpen] = useState(false);
-  const [commentUnreadCount, setCommentUnreadCount] = useState(0);
-  const [commentOpenCount, setCommentOpenCount] = useState(0);
+  const [commentFocus, setCommentFocus] = useState<CommentFocus | null>(null);
+  const commentAuthor = useMemo(
+    () => (authUser ? { id: authUser.id, username: authUser.username, osu_id: authUser.osu_id } : null),
+    [authUser],
+  );
+  // Kept live while the map is open, so the header and the panel's tab can
+  // count what is new and still open with the panel closed.
+  const projectComments = useProjectComments(cloudProjectId, commentAuthor);
+  const commentsAvailable = !!cloudProjectId && !!commentAuthor;
+  const commentUnreadCount = projectComments.unreadCount;
+  const commentOpenCount = projectComments.openCount;
   const [bookmarkLoop, setBookmarkLoop] = useState<BookmarkLoopState | null>(
     null,
   );
   const [referenceId, setReferenceId] = useState<string | null>(null);
-  const [commentMarkers, setCommentMarkers] = useState<
-    {
-      time_ms: number;
-      resolved: boolean;
-      body: string;
-      author: string;
-      difficulty_id: string | null;
-    }[]
-  >([]);
   const [peerNotice, setPeerNotice] = useState<{
     key: number;
     text: string;
@@ -558,9 +562,20 @@ export default function App() {
     difficulties.find((d) => d.id === activeId) ?? difficulties[0];
   const activeNotesRef = useRef(active.notes);
   activeNotesRef.current = active.notes;
+  // The active difficulty's timeline discussions, in their kind's colour.
   const activeCommentMarkers = useMemo(
-    () => commentMarkers.filter((c) => c.difficulty_id === active.id),
-    [commentMarkers, active.id],
+    () =>
+      projectComments.threads
+        .filter((th) => th.channel === "timeline" && th.root.difficulty_id === active.id)
+        .map((th) => ({
+          id: th.root.id,
+          time_ms: th.root.time_ms ?? 0,
+          resolved: th.root.resolved,
+          body: th.root.body,
+          author: th.root.author_username ?? "Mapper",
+          color: KIND_STYLE[th.kind].hex,
+        })),
+    [projectComments.threads, active.id],
   );
   const activeBookmarkLoop =
     bookmarkLoop?.diffId === active.id ? bookmarkLoop : null;
@@ -2026,10 +2041,22 @@ export default function App() {
       waveformSensitivity: value,
     }));
   }, [setAppSettings]);
+  // A timestamp in a discussion jumps there and selects the notes it names.
+  const goToCommentTimestamp = useCallback(
+    (stamp: OsuTimestamp) => {
+      const editor = phoneEditorRef.current;
+      if (editor) editor.goToTimestamp(stamp);
+      else seekAudio(stamp.time, "smooth");
+      // On a phone the panel covers the editor, so it steps aside.
+      if (phoneViewport) setCommentsOpen(false);
+    },
+    [seekAudio, phoneViewport],
+  );
   const openTimelineComment = useCallback(
-    (time: number) => {
+    (time: number, id?: string) => {
       seekAudio(time, "smooth");
       setCommentsOpen(true);
+      if (id) setCommentFocus({ id, nonce: Date.now() });
     },
     [seekAudio],
   );
@@ -3408,6 +3435,31 @@ export default function App() {
   const cornerOffset = (corner: "top-left" | "top-right") =>
     cornerHeights[corner] > 0 ? `calc(${cornerHeights[corner]}px + 0.75rem)` : "0px";
 
+  const renderCommentsPanel = () =>
+    cloudProjectId && commentAuthor ? (
+      <Suspense fallback={null}>
+        <CommentsPanel
+          data={projectComments}
+          me={commentAuthor}
+          projectId={cloudProjectId}
+          ownerId={cloudOwnerId}
+          canModerate={myRole === "owner" || myRole === "editor"}
+          difficulties={difficulties}
+          activeDiffId={active.id}
+          onSelectDifficulty={setActiveId}
+          currentTimeMs={audio.currentTime}
+          getSelectionTimestamp={
+            selectionRange
+              ? () => formatOsuTimestamp(active.notes.filter((n) => selectionRange.ids.has(n.id)))
+              : undefined
+          }
+          onTimestamp={goToCommentTimestamp}
+          onClose={() => setCommentsOpen(false)}
+          open={commentsOpen}
+          focus={commentFocus}
+        />
+      </Suspense>
+    ) : null;
   const centerView = (
           <HudPreviewViewport
             editing={playtest.hudEditing}
@@ -3796,41 +3848,11 @@ export default function App() {
                 />,
                 ppAvailable,
               )}
-            {cloudProjectId && authUser && (
-              <CommentsSidebar
-                open={commentsOpen}
-                onClose={() => setCommentsOpen(false)}
-                projectId={cloudProjectId}
-                me={{
-                  id: authUser.id,
-                  username: authUser.username,
-                  osu_id: authUser.osu_id,
-                }}
-                currentTimeMs={audio.currentTime}
-                activeDiffId={active.id}
-                difficulties={difficulties.map((d) => ({
-                  id: d.id,
-                  name: d.name,
-                }))}
-                onSeek={seekAudio}
-                canModerate={myRole === "owner" || myRole === "editor"}
-                ownerId={cloudOwnerId}
-                onCommentsChange={(c: Comment[]) =>
-                  setCommentMarkers(
-                    c
-                      .filter((x) => !x.parent_id)
-                      .map((x) => ({
-                        time_ms: x.time_ms,
-                        resolved: x.resolved,
-                        body: x.body,
-                        author: x.author_username ?? "Mapper",
-                        difficulty_id: x.difficulty_id,
-                      })),
-                  )
-                }
-                onUnreadCountChange={setCommentUnreadCount}
-                onOpenCountChange={setCommentOpenCount}
-              />
+            {/* On a phone there is no dock: the panel covers the screen. */}
+            {phoneViewport && commentsAvailable && commentsOpen && (
+              <div className="comments-sidebar absolute right-0 top-0 z-40 flex h-full w-80">
+                {renderCommentsPanel()}
+              </div>
             )}
             </>}
           </HudPreviewViewport>
@@ -3953,6 +3975,34 @@ export default function App() {
                 />
         </Suspense>
       ),
+    },
+    {
+      id: "comments",
+      label: t("dock.comments"),
+      icon: <DockPanelIcon id="comments" />,
+      visible: dockChrome && commentsAvailable && commentsOpen,
+      onToggleVisible: commentsAvailable ? setCommentsOpen : undefined,
+      // Holds the channel, filter and a review being written.
+      keepMounted: true,
+      cross: { horizontal: 18 * dockRem, vertical: 21 * dockRem },
+      length: { horizontal: "fill", vertical: "fill" },
+      // A button for the panel on its inner edge, the same as the header's.
+      tab:
+        showChrome && commentsAvailable
+          ? {
+              open: commentsOpen,
+              label: { open: t("comments.close"), closed: t("comments.open") },
+              onToggle: () => setCommentsOpen((v) => !v),
+              icon: <CommentIcon />,
+              badge:
+                commentOpenCount || commentUnreadCount ? (
+                  <span className={commentUnreadCount ? HEADER_BADGE : HEADER_BADGE_QUIET}>
+                    <BadgeCount count={commentOpenCount || commentUnreadCount} cap={9} />
+                  </span>
+                ) : undefined,
+            }
+          : undefined,
+      render: () => renderCommentsPanel(),
     },
     {
       id: "info",

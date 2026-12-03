@@ -57,8 +57,18 @@ export type DockPanelSpec = {
   overlay?: boolean;
   /** Stays mounted while hidden (it holds state worth keeping). */
   keepMounted?: boolean;
-  /** A pull tab on the strip's inner edge that folds the whole strip away. */
-  tab?: { open: boolean; label: { open: string; closed: string }; onToggle: () => void };
+  /**
+   * A pull tab on the strip's inner edge that folds the whole strip away.
+   * With an icon it stays out in full and shows that icon (and its badge)
+   * instead of a chevron, as a button for the panel.
+   */
+  tab?: {
+    open: boolean;
+    label: { open: string; closed: string };
+    onToggle: () => void;
+    icon?: ReactNode;
+    badge?: ReactNode;
+  };
   render: (orientation: DockOrientation, edge: DockEdge) => ReactNode;
 };
 
@@ -90,6 +100,7 @@ const FALLBACK: Record<DockPanelId, Record<DockOrientation, { cross: number; len
   info: { horizontal: { cross: 96, length: 560 }, vertical: { cross: 240, length: 210 } },
   skillsets: { horizontal: { cross: 48, length: 900 }, vertical: { cross: 56, length: 600 } },
   timeline: { horizontal: { cross: 96, length: 900 }, vertical: { cross: 96, length: 600 } },
+  comments: { horizontal: { cross: 280, length: 900 }, vertical: { cross: 336, length: 600 } },
 };
 
 function sameRect(a: DockRect, b: DockRect): boolean {
@@ -448,6 +459,8 @@ export function DockFrame({
               open={spec.tab.open}
               label={spec.tab.open ? spec.tab.label.open : spec.tab.label.closed}
               onToggle={spec.tab.onToggle}
+              icon={spec.tab.icon}
+              badge={spec.tab.badge}
             />
           );
         })}
@@ -492,12 +505,16 @@ function DockTab({
   open,
   label,
   onToggle,
+  icon,
+  badge,
 }: {
   edge: DockEdge;
   strip: DockRect;
   open: boolean;
   label: string;
   onToggle: () => void;
+  icon?: ReactNode;
+  badge?: ReactNode;
 }) {
   // Anchor on the strip's inner edge, halfway along it.
   const x = edge === "left" ? strip.x + strip.w : edge === "right" ? strip.x : strip.x + strip.w / 2;
@@ -518,8 +535,17 @@ function DockTab({
           title={label}
           aria-label={label}
           aria-expanded={open}
-          className="absolute left-0 top-1/2 grid h-14 w-8 -translate-x-[76%] -translate-y-1/2 place-items-center rounded-r-xl border border-l-0 border-white/10 bg-ink-700/90 text-slate-300 shadow-lg backdrop-blur-sm transition-[transform,background-color,color] duration-200 ease-out hover:bg-ink-600 hover:text-white focus-visible:translate-x-0 group-hover:translate-x-0"
+          className={`absolute left-0 top-1/2 grid h-14 w-8 -translate-y-1/2 place-items-center rounded-r-xl border border-l-0 border-white/10 bg-ink-700/90 text-slate-300 shadow-lg backdrop-blur-sm transition-[transform,background-color,color] duration-200 ease-out hover:bg-ink-600 hover:text-white focus-visible:translate-x-0 group-hover:translate-x-0 ${
+            icon ? (open ? "bg-ink-600 text-white" : "") : "-translate-x-[76%]"
+          }`}
         >
+          {icon ? (
+            // Turned back upright, so it reads like the header's button.
+            <span className="relative grid h-8 w-8 place-items-center [&>svg]:h-4 [&>svg]:w-4" style={{ transform: `rotate(${-rotate}deg)` }}>
+              {icon}
+              {badge}
+            </span>
+          ) : (
           <svg
             viewBox="0 0 24 24"
             fill="none"
@@ -532,6 +558,7 @@ function DockTab({
           >
             <path d="M15 18l-6-6 6-6" />
           </svg>
+          )}
         </button>
       </div>
     </div>

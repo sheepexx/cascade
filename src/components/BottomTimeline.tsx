@@ -111,8 +111,12 @@ type Props = {
     resolved: boolean;
     body?: string;
     author?: string | null;
+    /** The thread it opens. */
+    id?: string;
+    /** Its kind's colour; amber when missing. */
+    color?: string;
   }[];
-  onCommentClick?: (timeMs: number) => void;
+  onCommentClick?: (timeMs: number, id?: string) => void;
   bookmarks?: number[];
   /** Include BPM in the scroll-rate lane, matching the editor setting. */
   svBpmScroll?: boolean;
@@ -846,7 +850,7 @@ export function BottomTimeline({
       for (const c of comments) {
         if (c.time_ms < 0 || c.time_ms > duration) continue;
         const cx = (c.time_ms / duration) * width;
-        const col = c.resolved ? "rgba(148,163,184,0.6)" : "#fbbf24";
+        const col = c.resolved ? "rgba(148,163,184,0.6)" : (c.color ?? "#fbbf24");
         ctx.strokeStyle = col;
         ctx.globalAlpha = c.resolved ? 0.3 : 0.55;
         ctx.lineWidth = 1;
@@ -1134,7 +1138,7 @@ export function BottomTimeline({
       const clickX = press.x;
       const clickY = press.y;
       if (clickY <= 16) {
-        let best: { time_ms: number } | null = null;
+        let best: { time_ms: number; id?: string } | null = null;
         let bestDist = 8;
         for (const c of comments) {
           const cx = (c.time_ms / duration) * press.length;
@@ -1145,7 +1149,7 @@ export function BottomTimeline({
           }
         }
         if (best) {
-          onCommentClick(best.time_ms);
+          onCommentClick(best.time_ms, best.id);
           return;
         }
       }

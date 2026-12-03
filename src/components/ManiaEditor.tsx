@@ -3170,6 +3170,7 @@ export function ManiaEditor(props: ManiaEditorProps) {
     selectAll: () => setSelection(new Set(propsRef.current.notes.map(n => n.id))),
     clearSelection: () => setSelection(new Set()),
     copy: () => { copySelection(); }, cut: cutSelection, paste, delete: deleteSelection,
+    goToTimestamp: goToOsuTimestamp,
   }));
   const closeMobilePanel = () => { if (mobilePanel === "hitsounds") setHitsoundMode(false); setMobilePanel(null); };
 
