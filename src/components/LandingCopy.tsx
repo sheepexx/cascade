@@ -34,6 +34,7 @@ const LANDING_FAQ_KEYS = [
 ] as const;
 
 const LANDING_GUIDES = [
+  { href: "/docs/play-osu-mania-online", key: "landing.guide5" },
   { href: "/docs/how-to-make-an-osu-mania-map", key: "landing.guide1" },
   { href: "/docs/osu-to-stepmania", key: "landing.guide2" },
   { href: "/docs/osu-mania-map-viewer", key: "landing.guide3" },

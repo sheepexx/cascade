@@ -65,7 +65,7 @@ export const ENGLISH_DOCS = {
 
 /** How the hubs group the guides. `page` is translated, `english` isn't. */
 export const DOCS_GROUPS = [
-  { id: "start", items: [{ english: "how-to-make-an-osu-mania-map" }, { english: "osu-mania-map-viewer" }, { page: "osu-mania-playtest" }] },
+  { id: "start", items: [{ page: "play-osu-mania-online" }, { english: "how-to-make-an-osu-mania-map" }, { english: "osu-mania-map-viewer" }, { page: "osu-mania-playtest" }] },
   { id: "timing", items: [{ page: "osu-mania-bpm-finder" }, { english: "osu-mania-sv-editor" }] },
   { id: "share", items: [{ page: "osu-mania-aimod" }, { page: "osu-mania-map-card" }, { page: "osu-mania-collab" }] },
   { id: "games", items: [{ english: "osu-to-stepmania" }, { english: "arrowvortex-alternative" }, { english: "osu-mania-pack-creator" }] },
@@ -153,7 +153,7 @@ export const UI = {
     docsTitle: "osu!mania 作图指南",
     docsHeading: "Cascade 文档",
     docsIntro: "简短的指南，涵盖在 Cascade 中从做第一张谱面到分享成品的各种操作。",
-    docsDescription: "在 Cascade 中制作 osu!mania 谱面的指南：第一张谱面、Timing 与 SV、检查和分享谱面、转换到其他游戏，以及桌面应用。",
+    docsDescription: "在 Cascade 中制作 osu!mania 谱面的简短指南：从第一张谱面开始，到找 BPM 和偏移、编辑 SV、按 F5 试玩、用 AiMod 检查、生成谱面卡片和实时协作，再到把谱面转换成 StepMania 等其他游戏的格式，以及下载桌面应用，一步步完成到分享成品。",
     englishOnly: "英文",
     docsCta: "打开编辑器",
     docsGroups: {
@@ -191,9 +191,367 @@ export const UI = {
   },
 };
 
+const playOnline = {
+  slug: "play-osu-mania-online",
+  updated: "2026-12-03",
+  structured: (c, url) => ({
+    "@context": "https://schema.org",
+    "@type": "HowTo",
+    name: c.howToName,
+    description: c.ogDescription,
+    totalTime: "PT1M",
+    tool: { "@type": "HowToTool", name: "Cascade" },
+    url,
+    step: c.steps.map((s) => ({
+      "@type": "HowToStep",
+      name: s.name,
+      text: s.text,
+    })),
+  }),
+  content: {
+    en: {
+      navLabel: "Play osu!mania online",
+      title: "Play osu!mania Online in Your Browser | Cascade",
+      description:
+        "Play osu!mania online for free in your browser. Paste any osu! beatmap link or drop an .osz, then play it with real judgement windows, your skin and any rate.",
+      ogTitle: "Play osu!mania online in your browser",
+      ogDescription:
+        "Paste an osu! beatmap link and play it in your browser with real judgement windows, osu! skins and rates from 0.75x to 2x. No download.",
+      howToName: "How to play an osu!mania map online in the browser",
+      steps: [
+        { name: "Find a map", text: "Copy a beatmap link from osu.ppy.sh, or have an .osz file ready." },
+        { name: "Import it", text: "Open Cascade, choose Import from osu! and paste the link, or drop the .osz onto the page." },
+        { name: "Press F5", text: "The map starts on the playfield. Play 4K with D F J K, or tap the lanes on a touchscreen." },
+        { name: "Read your results", text: "Accuracy, combo, unstable rate and a results screen show how the run went. Press F5 again to stop." },
+      ],
+      h1: "Play osu!mania online, right in your browser",
+      lead: `      <p>
+        Cascade is an osu!mania editor, and every map you open in it is also
+        playable. Paste a link to any beatmap on osu.ppy.sh, press
+        <code>F5</code> and play it in the same tab: no download, no install
+        and no account.
+      </p>`,
+      cta: "Open Cascade and play a map",
+      body: `      <h2>Any beatmap, from a link</h2>
+      <p>
+        Copy the address of a beatmap from the osu! website and paste it into
+        <strong>Import from osu!</strong>. Cascade fetches the whole set from a
+        beatmap mirror, with its song, background, hitsounds and every
+        difficulty. A beatmapset ID works too, and so does an
+        <code>.osz</code> you already have: drop it onto the page.
+      </p>
+
+      <h2>Plays like the game</h2>
+      <p>
+        Judgement follows osu!mania. The windows come from the map's overall
+        difficulty, hits are graded MAX, 300, 200, 100, 50 or miss, and long
+        note releases get their own window. While you play you see accuracy,
+        combo, unstable rate and live NPS, and the run ends on a results
+        screen.
+      </p>
+      <ul>
+        <li><strong>Your skin</strong>: import an <code>.osk</code> and the playfield is laid out the way osu!stable lays it out, with the skin's keys, notes, hit bursts and ranking screen. Two community skins come built in.</li>
+        <li><strong>Any rate</strong> from 0.75x to 2x, with judgement windows that scale the way the game scales them.</li>
+        <li><strong>Every key count</strong>, 4K, 7K and the rest, with keys you can rebind in Settings.</li>
+        <li><strong>Autoplay</strong>: press <code>Tab</code> during a run to let the CPU play the chart and watch how it should be hit.</li>
+        <li><strong>Touchscreens</strong>: tap the lanes to play on a tablet or phone.</li>
+      </ul>
+
+      <h2>Send a map to a friend</h2>
+      <p>
+        Share a map from Cascade and its link opens a page that plays it on
+        autoplay, with a choice of skins and scroll speed. Anyone who opens it
+        can press <strong>Playtest it</strong> and play the map themselves.
+      </p>
+
+      <p class="note">
+        Cascade is not the osu! client: scores are not submitted and there are
+        no online leaderboards. It is the quickest way to play a map without
+        installing anything, with a full editor in the same tab.
+      </p>
+
+      <h2>And when you want to change it</h2>
+      <p>
+        The map you are playing is open in the editor. Press <code>F5</code>
+        to go back, move the notes that felt wrong, then
+        <a href="/docs/osu-mania-playtest">playtest it again</a> or
+        <a href="/docs/how-to-make-an-osu-mania-map">start a map of your own</a>.
+      </p>`,
+    },
+    de: {
+      navLabel: "osu!mania online spielen",
+      title: "osu!mania online im Browser spielen | Cascade",
+      description:
+        "Spiele osu!mania kostenlos online im Browser. Füge einen osu!-Beatmap-Link ein oder zieh eine .osz hinein und spiele mit echten Wertungsfenstern und Skin.",
+      ogTitle: "osu!mania online im Browser spielen",
+      ogDescription:
+        "Füge einen osu!-Beatmap-Link ein und spiele die Map im Browser, mit echten Wertungsfenstern, osu!-Skins und Raten von 0,75x bis 2x. Ohne Download.",
+      howToName: "So spielst du eine osu!mania-Map online im Browser",
+      steps: [
+        { name: "Map finden", text: "Kopiere einen Beatmap-Link von osu.ppy.sh oder halte eine .osz-Datei bereit." },
+        { name: "Importieren", text: "Öffne Cascade, wähle Von osu! importieren und füge den Link ein, oder zieh die .osz auf die Seite." },
+        { name: "F5 drücken", text: "Die Map startet auf dem Spielfeld. 4K spielst du mit D F J K, auf einem Touchscreen tippst du auf die Spuren." },
+        { name: "Ergebnis ansehen", text: "Genauigkeit, Combo, Unstable Rate und ein Ergebnisbildschirm zeigen, wie der Run lief. Mit F5 hörst du auf." },
+      ],
+      h1: "osu!mania online spielen, direkt im Browser",
+      lead: `      <p>
+        Cascade ist ein osu!mania-Editor, und jede Map, die du darin öffnest,
+        ist auch spielbar. Füge den Link zu einer beliebigen Beatmap auf
+        osu.ppy.sh ein, drück <code>F5</code> und spiel sie im selben Tab:
+        ohne Download, ohne Installation und ohne Konto.
+      </p>`,
+      cta: "Cascade öffnen und eine Map spielen",
+      body: `      <h2>Jede Beatmap, per Link</h2>
+      <p>
+        Kopiere die Adresse einer Beatmap von der osu!-Website und füge sie bei
+        <strong>Von osu! importieren</strong> ein. Cascade lädt das ganze Set
+        über einen Beatmap-Mirror, mit Song, Hintergrund, Hitsounds und allen
+        Schwierigkeiten. Eine Beatmapset-ID geht auch, genauso wie eine
+        <code>.osz</code>, die du schon hast: zieh sie einfach auf die Seite.
+      </p>
+
+      <h2>Spielt sich wie das Spiel</h2>
+      <p>
+        Die Wertung folgt osu!mania. Die Fenster ergeben sich aus der Overall
+        Difficulty der Map, Treffer werden als MAX, 300, 200, 100, 50 oder Miss
+        gewertet, und das Loslassen von Long Notes hat ein eigenes Fenster.
+        Während du spielst, siehst du Genauigkeit, Combo, Unstable Rate und
+        Live-NPS, und am Ende kommt ein Ergebnisbildschirm.
+      </p>
+      <ul>
+        <li><strong>Dein Skin</strong>: Importiere eine <code>.osk</code>, und das Spielfeld wird so aufgebaut wie in osu!stable, mit den Tasten, Noten, Hit-Effekten und dem Ranking-Bildschirm des Skins. Zwei Community-Skins sind schon dabei.</li>
+        <li><strong>Jede Rate</strong> von 0,75x bis 2x, mit Wertungsfenstern, die sich wie im Spiel mitskalieren.</li>
+        <li><strong>Jede Tastenzahl</strong>, 4K, 7K und alle anderen, mit Tasten, die du in den Einstellungen neu belegen kannst.</li>
+        <li><strong>Autoplay</strong>: Drück während eines Runs <code>Tab</code>, dann spielt der Computer die Map und du siehst, wie sie gespielt wird.</li>
+        <li><strong>Touchscreens</strong>: Tippe auf die Spuren, um auf Tablet oder Handy zu spielen.</li>
+      </ul>
+
+      <h2>Schick eine Map an Freunde</h2>
+      <p>
+        Teile eine Map aus Cascade, und ihr Link öffnet eine Seite, die sie auf
+        Autoplay abspielt, mit wählbarem Skin und Scrollgeschwindigkeit. Wer sie
+        öffnet, kann auf <strong>Selbst spielen</strong> drücken und die Map
+        selbst spielen.
+      </p>
+
+      <p class="note">
+        Cascade ist nicht der osu!-Client: Scores werden nicht eingereicht, und
+        es gibt keine Online-Bestenlisten. Es ist der schnellste Weg, eine Map
+        ohne Installation zu spielen, mit einem vollen Editor im selben Tab.
+      </p>
+
+      <h2>Und wenn du etwas ändern willst</h2>
+      <p>
+        Die Map, die du spielst, ist im Editor geöffnet. Drück
+        <code>F5</code>, um zurückzugehen, verschieb die Noten, die sich falsch
+        angefühlt haben, und
+        <a href="/de/docs/osu-mania-playtest">spiel sie erneut an</a>.
+      </p>`,
+    },
+    ru: {
+      navLabel: "Играть в osu!mania онлайн",
+      title: "Играть в osu!mania онлайн в браузере | Cascade",
+      description:
+        "Играйте в osu!mania онлайн бесплатно в браузере. Вставьте ссылку на карту osu! или перетащите .osz и играйте с настоящими окнами точности, скином и рейтом.",
+      ogTitle: "Играть в osu!mania онлайн в браузере",
+      ogDescription:
+        "Вставьте ссылку на карту osu! и играйте в браузере с настоящими окнами точности, скинами osu! и рейтом от 0,75x до 2x. Без скачивания.",
+      howToName: "Как сыграть карту osu!mania онлайн в браузере",
+      steps: [
+        { name: "Найдите карту", text: "Скопируйте ссылку на карту с osu.ppy.sh или приготовьте файл .osz." },
+        { name: "Импортируйте её", text: "Откройте Cascade, выберите «Импортировать из osu!» и вставьте ссылку или перетащите .osz на страницу." },
+        { name: "Нажмите F5", text: "Карта запустится на игровом поле. 4K играется клавишами D F J K, а на сенсорном экране можно нажимать на дорожки." },
+        { name: "Посмотрите результат", text: "Точность, комбо, UR и экран результатов покажут, как прошла попытка. Нажмите F5 ещё раз, чтобы закончить." },
+      ],
+      h1: "Играйте в osu!mania онлайн прямо в браузере",
+      lead: `      <p>
+        В редакторе osu!mania Cascade любую открытую карту можно сразу
+        сыграть. Вставьте ссылку на любую карту с
+        osu.ppy.sh, нажмите <code>F5</code> и играйте в той же вкладке: без
+        скачивания, без установки и без аккаунта.
+      </p>`,
+      cta: "Открыть Cascade и сыграть карту",
+      body: `      <h2>Любая карта по ссылке</h2>
+      <p>
+        Скопируйте адрес карты с сайта osu! и вставьте его в
+        <strong>«Импортировать из osu!»</strong>. Cascade скачает весь сет
+        через зеркало карт: песню, фон, хитсаунды и все сложности. Подойдёт и
+        ID сета, и уже скачанный <code>.osz</code>: просто перетащите его на
+        страницу.
+      </p>
+
+      <h2>Играется как в игре</h2>
+      <p>
+        Оценка попаданий такая же, как в osu!mania. Окна точности зависят от
+        overall difficulty карты, попадания оцениваются как MAX, 300, 200, 100,
+        50 или miss, а у отпускания лонгнотов своё окно. Во время игры видны
+        точность, комбо, UR и NPS в реальном времени, а в конце открывается
+        экран результатов.
+      </p>
+      <ul>
+        <li><strong>Ваш скин</strong>: импортируйте <code>.osk</code>, и игровое поле будет устроено так же, как в osu!stable, с клавишами, нотами, эффектами попаданий и экраном результатов из скина. Два скина от сообщества уже встроены.</li>
+        <li><strong>Любой рейт</strong> от 0,75x до 2x, а окна точности масштабируются так же, как в игре.</li>
+        <li><strong>Любое число клавиш</strong>: 4K, 7K и все остальные, с клавишами, которые можно переназначить в настройках.</li>
+        <li><strong>Автоплей</strong>: нажмите <code>Tab</code> во время игры, и карту сыграет компьютер, чтобы вы увидели, как её проходить.</li>
+        <li><strong>Сенсорные экраны</strong>: нажимайте на дорожки, чтобы играть на планшете или телефоне.</li>
+      </ul>
+
+      <h2>Отправьте карту другу</h2>
+      <p>
+        Поделитесь картой из Cascade, и по её ссылке откроется страница, где
+        карта играется на автоплее, с выбором скина и скорости прокрутки.
+        Любой, кто её откроет, может нажать <strong>«Сыграть самому»</strong>
+        и пройти карту сам.
+      </p>
+
+      <p class="note">
+        Cascade не является клиентом osu!: результаты никуда не отправляются, и
+        онлайн-таблиц рекордов нет. Это самый быстрый способ сыграть карту
+        без установки, с полноценным редактором в той же вкладке.
+      </p>
+
+      <h2>А если хочется что-то поправить</h2>
+      <p>
+        Карта, которую вы играете, уже открыта в редакторе. Нажмите
+        <code>F5</code>, чтобы вернуться, передвиньте ноты, которые ощущались
+        неправильно, и
+        <a href="/ru/docs/osu-mania-playtest">сыграйте её снова</a>.
+      </p>`,
+    },
+    "zh-CN": {
+      navLabel: "在线玩 osu!mania",
+      title: "在浏览器里在线玩 osu!mania | Cascade",
+      description:
+        "在浏览器里免费在线玩 osu!mania。粘贴任意 osu! 谱面链接或拖入 .osz 文件，就能用真实的 osu!mania 判定区间、你自己的皮肤和 0.75x 到 2x 的倍速游玩。按 F5 开始，无需下载和安装，也不需要账号，触屏设备上点按轨道同样可以玩。",
+      ogTitle: "在浏览器里在线玩 osu!mania",
+      ogDescription:
+        "粘贴一个 osu! 谱面链接，就能在浏览器里游玩：真实判定区间、osu! 皮肤和 0.75x 到 2x 的倍速，无需下载。",
+      howToName: "如何在浏览器里在线游玩 osu!mania 谱面",
+      steps: [
+        { name: "找一张谱面", text: "从 osu.ppy.sh 复制谱面链接，或者准备好一个 .osz 文件。" },
+        { name: "导入", text: "打开 Cascade，选择「从 osu! 导入」并粘贴链接，或者把 .osz 拖到页面上。" },
+        { name: "按 F5", text: "谱面会在游戏区域开始。4K 用 D F J K 游玩，触屏设备上点按轨道即可。" },
+        { name: "查看结果", text: "准确率、连击、UR 和结算画面会告诉你这次游玩的情况。再按一次 F5 即可结束。" },
+      ],
+      h1: "在浏览器里直接在线玩 osu!mania",
+      lead: `      <p>
+        Cascade 是一个 osu!mania 编辑器，你在里面打开的每一张谱面都可以直接游玩。
+        粘贴 osu.ppy.sh 上任意谱面的链接，按 <code>F5</code>，就能在同一个标签页里开玩：
+        无需下载、无需安装，也不需要账号。
+      </p>`,
+      cta: "打开 Cascade 玩一张谱面",
+      body: `      <h2>任意谱面，一个链接就够</h2>
+      <p>
+        从 osu! 网站复制谱面地址，粘贴到 <strong>「从 osu! 导入」</strong>。
+        Cascade 会通过谱面镜像下载整个谱面集，包括歌曲、背景、音效和所有难度。
+        也可以直接输入谱面集 ID，或者把已有的 <code>.osz</code> 拖到页面上。
+      </p>
+
+      <h2>手感和游戏一致</h2>
+      <p>
+        判定遵循 osu!mania：判定区间由谱面的 overall difficulty 推导，
+        打击会被判为 MAX、300、200、100、50 或 miss，长条尾部有自己的判定区间。
+        游玩时会实时显示准确率、连击、UR 和 NPS，结束后进入结算画面。
+      </p>
+      <ul>
+        <li><strong>你的皮肤</strong>：导入 <code>.osk</code>，游戏区域会按 osu!stable 的方式布局，使用皮肤自带的按键、音符、打击特效和结算画面。还内置了两款社区皮肤。</li>
+        <li><strong>任意倍速</strong>：0.75x 到 2x，判定区间会像游戏里一样随倍速缩放。</li>
+        <li><strong>任意键数</strong>：4K、7K 以及其他键数，按键可以在设置里重新绑定。</li>
+        <li><strong>自动游玩</strong>：游玩中按 <code>Tab</code>，让电脑来打这张谱面，看看应该怎么打。</li>
+        <li><strong>触屏</strong>：在平板或手机上点按轨道即可游玩。</li>
+      </ul>
+
+      <h2>把谱面发给朋友</h2>
+      <p>
+        在 Cascade 里分享一张谱面，它的链接会打开一个自动游玩的页面，可以选择皮肤和下落速度。
+        打开链接的人都可以点 <strong>「亲自试玩」</strong>，自己来打这张谱面。
+      </p>
+
+      <p class="note">
+        Cascade 不是 osu! 客户端：成绩不会被提交，也没有在线排行榜。
+        它是不用安装任何东西就能玩一张谱面的最快方式，而且同一个标签页里就有完整的编辑器。
+      </p>
+
+      <h2>想改的时候</h2>
+      <p>
+        你正在玩的谱面已经在编辑器里打开了。按 <code>F5</code> 回去，挪动手感不对的音符，
+        然后<a href="/zh-cn/docs/osu-mania-playtest">再试玩一次</a>。
+      </p>`,
+    },
+    "pt-BR": {
+      navLabel: "Jogar osu!mania online",
+      title: "Jogar osu!mania online no navegador | Cascade",
+      description:
+        "Jogue osu!mania online e grátis no navegador. Cole qualquer link de beatmap do osu! ou arraste um .osz e jogue com as janelas de julgamento reais e sua skin.",
+      ogTitle: "Jogue osu!mania online no navegador",
+      ogDescription:
+        "Cole um link de beatmap do osu! e jogue no navegador com as janelas de julgamento reais, skins do osu! e rates de 0,75x a 2x. Sem download.",
+      howToName: "Como jogar um mapa de osu!mania online no navegador",
+      steps: [
+        { name: "Escolha um mapa", text: "Copie um link de beatmap do osu.ppy.sh ou tenha um arquivo .osz em mãos." },
+        { name: "Importe", text: "Abra o Cascade, escolha Importar do osu! e cole o link, ou arraste o .osz para a página." },
+        { name: "Aperte F5", text: "O mapa começa no campo de jogo. Jogue 4K com D F J K, ou toque nas pistas numa tela sensível ao toque." },
+        { name: "Veja o resultado", text: "Precisão, combo, unstable rate e uma tela de resultados mostram como foi. Aperte F5 de novo para parar." },
+      ],
+      h1: "Jogue osu!mania online, direto no navegador",
+      lead: `      <p>
+        O Cascade é um editor de osu!mania, e todo mapa que você abre nele
+        também pode ser jogado. Cole o link de qualquer beatmap do osu.ppy.sh,
+        aperte <code>F5</code> e jogue na mesma aba: sem download, sem
+        instalação e sem conta.
+      </p>`,
+      cta: "Abrir o Cascade e jogar um mapa",
+      body: `      <h2>Qualquer beatmap, a partir de um link</h2>
+      <p>
+        Copie o endereço de um beatmap do site do osu! e cole em
+        <strong>Importar do osu!</strong>. O Cascade baixa o set inteiro por um
+        mirror de beatmaps, com música, fundo, hitsounds e todas as
+        dificuldades. Um ID de beatmapset também funciona, assim como um
+        <code>.osz</code> que você já tem: é só arrastar para a página.
+      </p>
+
+      <h2>Joga como o jogo</h2>
+      <p>
+        O julgamento segue o osu!mania. As janelas vêm do overall difficulty do
+        mapa, os acertos recebem MAX, 300, 200, 100, 50 ou miss, e soltar uma
+        long note tem a sua própria janela. Enquanto você joga, aparecem
+        precisão, combo, unstable rate e NPS ao vivo, e a partida termina numa
+        tela de resultados.
+      </p>
+      <ul>
+        <li><strong>Sua skin</strong>: importe um <code>.osk</code> e o campo de jogo fica montado como no osu!stable, com as teclas, notas, efeitos de acerto e tela de ranking da skin. Duas skins da comunidade já vêm incluídas.</li>
+        <li><strong>Qualquer rate</strong> de 0,75x a 2x, com janelas de julgamento que escalam como no jogo.</li>
+        <li><strong>Qualquer número de teclas</strong>, 4K, 7K e os outros, com teclas que você pode trocar nas Configurações.</li>
+        <li><strong>Autoplay</strong>: aperte <code>Tab</code> durante a partida para o computador jogar o mapa e mostrar como acertá-lo.</li>
+        <li><strong>Telas sensíveis ao toque</strong>: toque nas pistas para jogar num tablet ou celular.</li>
+      </ul>
+
+      <h2>Mande um mapa para um amigo</h2>
+      <p>
+        Compartilhe um mapa pelo Cascade e o link abre uma página que o toca
+        em autoplay, com escolha de skin e velocidade de rolagem. Quem abrir
+        pode apertar <strong>Jogar você mesmo</strong> e jogar o mapa.
+      </p>
+
+      <p class="note">
+        O Cascade não é o cliente do osu!: as pontuações não são enviadas e não
+        há rankings online. É o jeito mais rápido de jogar um mapa sem instalar
+        nada, com um editor completo na mesma aba.
+      </p>
+
+      <h2>E quando quiser mudar algo</h2>
+      <p>
+        O mapa que você está jogando já está aberto no editor. Aperte
+        <code>F5</code> para voltar, mova as notas que pareceram erradas e
+        <a href="/pt-br/docs/osu-mania-playtest">jogue de novo</a>.
+      </p>`,
+    },
+  },
+};
+
 const playtest = {
   slug: "osu-mania-playtest",
-  updated: "2026-09-24",
+  updated: "2026-12-03",
   structured: (c, url) => ({
     "@context": "https://schema.org",
     "@type": "HowTo",
@@ -403,7 +761,7 @@ const playtest = {
       navLabel: "试玩 osu!mania 谱面",
       title: "在浏览器里试玩 osu!mania 谱面 | Cascade",
       description:
-        "立刻试玩正在编辑的谱面，使用真实的 osu!mania 判定区间，实时显示准确率、连击、UR 和 NPS，无需导出。",
+        "按 F5 立刻试玩正在编辑的 osu!mania 谱面，无需导出，也不用打开游戏。使用由 OD 推导出的真实判定区间，实时显示准确率、连击、UR、平均误差、NPS 和 pp 估算，还能在 0.75x 到 2x 之间调整倍速练习，再按一次 F5 就回到编辑器。",
       ogTitle: "不离开编辑器，直接试玩你的 osu!mania 谱面",
       ogDescription:
         "按 F5 就能玩你正在写的谱面：真实判定区间、准确率、UR 和实时 NPS。",
@@ -521,7 +879,7 @@ const playtest = {
 
 const collab = {
   slug: "osu-mania-collab",
-  updated: "2026-09-24",
+  updated: "2026-12-03",
   content: {
     en: {
       navLabel: "Map together in real time",
@@ -694,7 +1052,7 @@ const collab = {
       navLabel: "实时协作做图",
       title: "实时协作制作 osu!mania 谱面 | Cascade",
       description:
-        "用 osu! 用户名邀请作图者，一起编辑同一张 osu!mania 谱面。实时光标、编辑或只读权限，以及绑定时间点的评论。",
+        "用 osu! 用户名邀请作图者，在浏览器里实时编辑同一张 osu!mania 谱面，不用来回传 .osz 文件。每个人都带着头像、光标和播放位置出现，音符一放下就同步；可以设为编辑者或旁观者，还能留下绑定到时间点和难度的评论，并把处理完的讨论标记为已解决。",
       ogTitle: "多人实时一起做 osu!mania 谱面",
       ogDescription:
         "用 osu! 用户名邀请，同时编辑同一张谱面，并留下绑定到时间点的评论。",
@@ -797,7 +1155,7 @@ const collab = {
 
 const aimod = {
   slug: "osu-mania-aimod",
-  updated: "2026-09-24",
+  updated: "2026-12-03",
   content: {
     en: {
       navLabel: "Check a map before upload",
@@ -946,7 +1304,7 @@ const aimod = {
       navLabel: "上传前检查谱面",
       title: "osu!mania AiMod：上传前检查你的谱面 | Cascade",
       description:
-        "上传前在浏览器里检查整套 osu!mania 谱面。Cascade 会标出元数据和时间轴问题、未对齐的物件和损坏的长条，并可直接跳转。",
+        "上传前在浏览器里检查整套 osu!mania 谱面。Cascade 的 AiMod 会扫描元数据、谱面集、时间轴、对齐和音符，标出缺少的罗马音标题、没有红线的难度、未对齐的物件、重叠的音符和损坏的长条，区分错误与警告，并能直接跳到每一处问题。",
       ogTitle: "上传前先检查你的 osu!mania 谱面",
       ogDescription:
         "元数据、时间轴、对齐、长条和列错误，一次扫描全部标出，并能跳到每一处。",
@@ -1038,7 +1396,7 @@ const aimod = {
 
 const timing = {
   slug: "osu-mania-bpm-finder",
-  updated: "2026-09-24",
+  updated: "2026-12-03",
   structured: (c, url) => ({
     "@context": "https://schema.org",
     "@type": "HowTo",
@@ -1248,7 +1606,7 @@ const timing = {
       navLabel: "找 BPM 和偏移",
       title: "osu!mania 谱面的 BPM 与偏移查找器 | Cascade",
       description:
-        "在浏览器里找出任意歌曲的 BPM 和偏移。Cascade 直接从音频识别节奏，你可以跟着敲击确认，再用节拍器检验。",
+        "在浏览器里找出任意歌曲的 BPM 和偏移，为 osu!mania 谱面打好时间轴的基础。Cascade 会分析波形，直接从音频识别速度；你也可以跟着敲几个小节来确认，再把播放头放到第一拍设置偏移，打开节拍器听咔哒声是否正好对上，变速的歌曲还可以加更多红线。",
       ogTitle: "在浏览器里找出任意歌曲的 BPM 和偏移",
       ogDescription: "从音频识别 BPM，敲击确认，用节拍器检验，并微调偏移直到对齐。",
       howToName: "如何为 osu!mania 谱面对好时间轴",
@@ -1369,7 +1727,7 @@ const mapCardFigure = (src, width, height, alt, caption) => `      <figure>
 
 const mapCard = {
   slug: "osu-mania-map-card",
-  updated: "2026-09-24",
+  updated: "2026-12-03",
   ogImage: { path: "/og-map-card.jpg?v=1", width: 1200, height: 630 },
   structured: (c, url) => ({
     "@context": "https://schema.org",
@@ -1646,7 +2004,7 @@ ${mapCardFigure(
       navLabel: "为谱面简介生成卡片",
       title: "osu!mania 谱面卡片生成器（含 MSD）| Cascade",
       description:
-        "把 osu!mania 难度做成一张包含统计数据和全部 MSD 技能的图片。可下载 PNG，或获取用于谱面简介 [img] 标签的直链。",
+        "把 osu!mania 难度做成一张图片：星级、BPM、时长、音符和长条数量、OD 与 HP，数据直接取自谱面。4K、6K 和 7K 难度还会用 Etterna 的 MinaCalc 显示全部 MSD 技能。背景和布局都可以自定义，可下载 PNG，或获取用于谱面简介 [img] 标签的直链。",
       ogTitle: "把你的 osu!mania 谱面做成可分享的卡片",
       ogDescription:
         "星级、BPM、时长、音符数量和全部 MSD 技能汇总在一张图片里，并附带用于 osu! 简介的直链。",
@@ -1851,7 +2209,7 @@ ${t.faq.map(([q, a]) => `        <dt>${q}</dt>\n        <dd>${a}</dd>`).join("\n
 
 const community = {
   slug: "osu-mania-mapping-discord",
-  updated: "2026-11-23",
+  updated: "2026-12-03",
   ctaHref: DISCORD_INVITE,
   structured: (c, url) => ({
     "@context": "https://schema.org",
@@ -1932,7 +2290,7 @@ const community = {
       navLabel: "osu!mania-Mapping-Discord",
       title: "osu!mania Mapping Discord-Server | Cascade",
       description:
-        "Tritt overdosu! bei, einem osu!mania-Discord für Spieler und Mapper: Collab- und GD-Partner finden, Maps teilen und Cascade-Updates, Hilfe und den Cascade-Bot nutzen.",
+        "Tritt overdosu! bei, dem osu!mania-Discord für Spieler und Mapper: Collab- und GD-Partner finden, Maps teilen, Cascade-News und Hilfe bekommen, den Bot nutzen.",
       ogTitle: "overdosu!, der osu!mania-Mapping-Discord hinter Cascade",
       ogDescription:
         "Finde Collab- und GD-Partner, teile deine Maps, rede über osu!mania und verfolge die Entwicklung von Cascade.",
@@ -1995,7 +2353,7 @@ const community = {
       navLabel: "Discord по маппингу osu!mania",
       title: "Discord-сервер по маппингу osu!mania | Cascade",
       description:
-        "Заходите в overdosu!, Discord по osu!mania для игроков и мапперов: ищите партнёров для коллабов и GD, делитесь картами, читайте новости Cascade и пользуйтесь его ботом.",
+        "overdosu!: Discord по osu!mania для игроков и мапперов. Ищите партнёров для коллабов и GD, делитесь картами, читайте новости Cascade и пользуйтесь его ботом.",
       ogTitle: "overdosu!, Discord по маппингу osu!mania и дом Cascade",
       ogDescription:
         "Ищите партнёров для коллабов и GD, делитесь картами, общайтесь об osu!mania и следите за развитием Cascade.",
@@ -2058,7 +2416,7 @@ const community = {
       navLabel: "osu!mania 作图 Discord",
       title: "osu!mania 作图 Discord 服务器 | Cascade",
       description:
-        "加入 overdosu!，一个面向 osu!mania 玩家和作图者的 Discord：寻找合作和客串难度伙伴，分享你的谱面，获取 Cascade 的更新、帮助和 Cascade 机器人。",
+        "加入 overdosu!，一个面向 osu!mania 玩家和作图者的 Discord 社区，也是 Cascade 在 Discord 上的家。在这里寻找合作和客串难度（GD）伙伴，分享你完成的谱面，聊键型和皮肤，在 #cascade-updates 获取新版本消息，在论坛报告 Bug，并使用 Cascade 机器人。",
       ogTitle: "overdosu!，Cascade 背后的 osu!mania 作图 Discord",
       ogDescription: "寻找合作和客串难度伙伴，分享谱面，聊 osu!mania，关注 Cascade 的开发。",
       h1: "osu!mania 作图 Discord：overdosu!",
@@ -2116,7 +2474,7 @@ const community = {
       navLabel: "Discord de mapeamento de osu!mania",
       title: "Discord de Mapeamento de osu!mania | Cascade",
       description:
-        "Entre no overdosu!, um Discord de osu!mania para jogadores e mappers: encontre parceiros de collab e GD, compartilhe seus mapas e receba novidades, ajuda e o bot do Cascade.",
+        "overdosu!: Discord de osu!mania para jogadores e mappers. Ache parceiros de collab e GD, compartilhe mapas e receba novidades, ajuda e o bot do Cascade.",
       ogTitle: "overdosu!, o Discord de mapeamento de osu!mania por trás do Cascade",
       ogDescription:
         "Encontre parceiros de collab e GD, compartilhe seus mapas, converse sobre osu!mania e acompanhe o desenvolvimento do Cascade.",
@@ -2178,4 +2536,4 @@ const community = {
   },
 };
 
-export const PAGES = [playtest, collab, aimod, timing, mapCard, community];
+export const PAGES = [playOnline, playtest, collab, aimod, timing, mapCard, community];

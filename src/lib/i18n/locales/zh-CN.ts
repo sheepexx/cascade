@@ -830,6 +830,7 @@ export const zhCN: PartialCatalog = {
   "landing.guide2": "转换 osu!mania、StepMania、Quaver 和 Malody 谱面",
   "landing.guide3": "在线预览 osu!mania 谱面",
   "landing.guide4": "把多张谱面合并成一个 .osz 曲包",
+  "landing.guide5": "在浏览器里在线玩 osu!mania",
 
   "menu.open": "Cascade 菜单",
   "menu.close": "关闭菜单",

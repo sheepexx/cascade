@@ -360,7 +360,7 @@ export const CONTENT = {
     navLabel: "下载",
     title: "下载 Windows、macOS 与 Linux 版 Cascade | osu!mania 编辑器",
     description:
-      "下载 Windows、macOS 与 Linux 版 Cascade。与网页版相同的 osu!mania、StepMania 和 Etterna 编辑器，独立窗口，支持离线使用。",
+      "下载 Windows、macOS 与 Linux 版 Cascade。与网页版相同的 osu!mania、StepMania 和 Etterna 编辑器，在独立窗口中运行并支持离线使用。提供 Windows 安装程序与便携版、macOS 通用版，以及 Linux 的 AppImage、deb 和 rpm。",
     ogTitle: "Cascade 桌面版",
     ogDescription:
       "osu!mania 编辑器的桌面版，支持 Windows、macOS 与 Linux。",

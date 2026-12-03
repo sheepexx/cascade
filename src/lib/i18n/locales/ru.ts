@@ -883,6 +883,7 @@ export const ru: PartialCatalog = {
     "Конвертация карт osu!mania, StepMania, Quaver и Malody",
   "landing.guide3": "Просмотр карт osu!mania онлайн",
   "landing.guide4": "Объединение нескольких карт в один .osz-пак",
+  "landing.guide5": "Играть в osu!mania онлайн в браузере",
 
   "menu.open": "Меню Cascade",
   "menu.close": "Закрыть меню",

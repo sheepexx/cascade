@@ -154,8 +154,21 @@ function footerLinks(slug, locale) {
   return [home, discover, hub, ...others, ...legacy, download].join(" ·\n          ");
 }
 
+// A line break in the source renders as a space, which Chinese text should not
+// have after its full-width punctuation or between two characters. Breaks next
+// to Latin text stay a single space, the spacing the copy already uses there.
+const FULLWIDTH_PUNCT = "\u3000-\u303f\uff00-\uffef";
+const HAN = "\u4e00-\u9fff";
+function joinCjkLines(html) {
+  return html
+    .replace(new RegExp(`([${FULLWIDTH_PUNCT}])[ \\t]*\\r?\\n[ \\t]*`, "g"), "$1")
+    .replace(new RegExp(`([${HAN}])[ \\t]*\\r?\\n[ \\t]*(?=[${HAN}${FULLWIDTH_PUNCT}])`, "g"), "$1");
+}
+
 function render(page, locale) {
-  const c = page.content[locale];
+  const c = locale === "zh-CN"
+    ? { ...page.content[locale], lead: joinCjkLines(page.content[locale].lead), body: joinCjkLines(page.content[locale].body) }
+    : page.content[locale];
   const loc = LOCALES[locale];
   const url = `${SITE}${docsUrl(page.slug, locale)}`;
   const structured = page.structured?.(c, url);

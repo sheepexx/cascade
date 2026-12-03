@@ -9,6 +9,7 @@ import { handleSocialRoute } from "./social";
 import { fetchSessionUser, handleAuthRoute, mintSupabaseToken, sessionUid } from "./auth";
 import { cors, json, resolveAllowedOrigin } from "./http";
 import { handleDiscordRoute, syncContributorRole } from "./discord/interactions";
+import { sharedMapDescription } from "./sharePage";
 
 export { DESKTOP_ORIGINS, resolveAllowedOrigin } from "./http";
 export { loopbackRedirect, parseLoopbackPort } from "./auth";
@@ -348,19 +349,7 @@ async function handleSharedMapPage(
   const image = map.card_path
     ? `${assetOrigin}/storage/shared/${encodeObjectPath(map.card_path)}`
     : `${env.FRONTEND_URL}/og.png?v=2`;
-  const bits: string[] = [];
-  if (map.key_counts?.length) bits.push(map.key_counts.map((k) => `${k}K`).join(" · "));
-  const star = map.star_rating == null ? null : Number(map.star_rating);
-  if (star != null && Number.isFinite(star) && star > 0) bits.push(`★ ${star.toFixed(2)}`);
-  const bpm = map.bpm == null ? null : Number(map.bpm);
-  if (bpm != null && Number.isFinite(bpm) && bpm > 0) bits.push(`${Math.round(bpm)} BPM`);
-  if (map.length_ms) {
-    const total = Math.round(map.length_ms / 1000);
-    bits.push(`${Math.floor(total / 60)}:${String(total % 60).padStart(2, "0")}`);
-  }
-  const description = `${map.creator ? `Mapped by ${map.creator}. ` : ""}${bits.join(
-    " · ",
-  )}${bits.length ? ". " : ""}Play it or download the .osz in your browser with Cascade.`;
+  const description = sharedMapDescription(map);
 
   return new Response(rewriteHead(html, { url, title, description, image }), {
     status: 200,

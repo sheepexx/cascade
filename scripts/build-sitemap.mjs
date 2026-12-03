@@ -13,7 +13,7 @@ import { SLUG as DOWNLOAD_SLUG } from "./download-content.mjs";
 const SITE = "https://cascade.sheepex.net";
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
 
-const HOME_UPDATED = "2026-09-24";
+const HOME_UPDATED = "2026-12-03";
 
 const GENERATED = LANDING_PAGES.flatMap((page) =>
   Object.keys(LOCALES).map((locale) => ({
@@ -35,14 +35,14 @@ const LOCALISED_HOMES = Object.keys(LOCALES)
 
 const DOCS_HUBS = Object.keys(LOCALES).map((locale) => ({
   path: docsHubUrl(locale),
-  updated: "2026-10-01",
+  updated: "2026-12-03",
   priority: locale === "en" ? "0.8" : "0.6",
   changefreq: "monthly",
 }));
 
 const DOWNLOAD = Object.keys(LOCALES).map((locale) => ({
   path: urlFor(DOWNLOAD_SLUG, locale),
-  updated: "2026-09-24",
+  updated: "2026-12-03",
   priority: locale === "en" ? "0.8" : "0.6",
   changefreq: "weekly",
 }));

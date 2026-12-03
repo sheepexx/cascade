@@ -32,7 +32,7 @@ const HEAD = {
   "zh-CN": {
     title: "Cascade | 在线 osu!mania 编辑器与谱面预览",
     description:
-      "免费的在线 osu!mania 编辑器与谱面预览。制作和试玩谱面，转换为 StepMania 或 Etterna，导出 .osu、.osz 或 .sm，无需安装。",
+      "免费的在线 osu!mania 编辑器与谱面预览，无需安装。在浏览器里制作、预览和试玩谱面，按 F5 用真实判定试玩，与其他作图者实时协作，用 AiMod 在上传前检查，转换为 StepMania、Etterna、Quaver 或 Malody，并导出 .osu、.osz 或 .sm 文件。",
     ogTitle: "在线 osu!mania 编辑器",
     ogDescription:
       "在浏览器里的 mania 编辑器中创建、预览、导入、转换和导出 osu!mania、StepMania 与 Etterna 谱面，并支持实时协作。",

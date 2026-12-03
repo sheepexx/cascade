@@ -863,6 +863,7 @@ export const ptBR: PartialCatalog = {
     "Converter mapas de osu!mania, StepMania, Quaver e Malody",
   "landing.guide3": "Visualizar mapas de osu!mania online",
   "landing.guide4": "Juntar vários mapas em um pack .osz",
+  "landing.guide5": "Jogar osu!mania online no navegador",
 
   "menu.open": "Menu do Cascade",
   "menu.close": "Fechar menu",

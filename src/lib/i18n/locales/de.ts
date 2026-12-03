@@ -863,6 +863,7 @@ export const de: PartialCatalog = {
     "osu!mania-, StepMania-, Quaver- und Malody-Charts konvertieren",
   "landing.guide3": "osu!mania-Maps online ansehen",
   "landing.guide4": "Mehrere Maps zu einem .osz-Pack zusammenfassen",
+  "landing.guide5": "osu!mania online im Browser spielen",
 
   "menu.open": "Cascade-Menü",
   "menu.close": "Menü schließen",

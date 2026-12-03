@@ -876,6 +876,7 @@ export const en = {
   "landing.guide2": "Convert osu!mania, StepMania, Quaver and Malody charts",
   "landing.guide3": "Preview osu!mania maps online",
   "landing.guide4": "Combine multiple maps into one .osz pack",
+  "landing.guide5": "Play osu!mania online in your browser",
 
   "menu.open": "Cascade menu",
   "menu.close": "Close menu",
