@@ -8,6 +8,7 @@ import type { AccessRole } from "../lib/collab";
 import type { MessageKey, Translate } from "../lib/i18n";
 import { assertTextImportSize } from "../lib/importLimits";
 import type { SampleFile } from "../lib/mapSamples";
+import type { ProjectSharedMap } from "../lib/sharedMap";
 import { parseOsuBeatmapLink } from "../lib/osuLinks";
 import type { ProgressFn, ProgressReport } from "../lib/progress";
 import { formatBytes, readBlobWithProgress, scopedProgress } from "../lib/progress";
@@ -77,7 +78,7 @@ export function useProjectLoading({
   setPendingImport,
   setPendingOsuDiffs,
   setProjectStarted,
-  setPublicMapUrl,
+  setPublicMap,
   setReferenceId,
   setSampleFiles,
   setTimingPoints,
@@ -120,7 +121,7 @@ export function useProjectLoading({
   setPendingImport: Dispatch<SetStateAction<File | null>>;
   setPendingOsuDiffs: Dispatch<SetStateAction<OsuEntry[] | null>>;
   setProjectStarted: Dispatch<SetStateAction<boolean>>;
-  setPublicMapUrl: Dispatch<SetStateAction<string | null>>;
+  setPublicMap: Dispatch<SetStateAction<ProjectSharedMap | null>>;
   setReferenceId: Dispatch<SetStateAction<string | null>>;
   setSampleFiles: Dispatch<SetStateAction<Record<string, SampleFile>>>;
   setTimingPoints: Dispatch<SetStateAction<TimingPoint[]>>;
@@ -181,7 +182,7 @@ export function useProjectLoading({
       );
       setProjectStarted(true);
       setZenMode(false);
-      setPublicMapUrl(null);
+      setPublicMap(null);
       setCloudProjectId(null);
       setCloudOwnerId(null);
       setMyRole(null);
@@ -207,7 +208,7 @@ export function useProjectLoading({
       setMyRole,
       setNeedsSongHint,
       setProjectStarted,
-      setPublicMapUrl,
+      setPublicMap,
       setReferenceId,
       setSampleFiles,
       setTimingPoints,

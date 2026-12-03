@@ -23,6 +23,15 @@ type SharedMapStorageRow = {
   owner: string;
 };
 
+/** What a shared map's row points at, for pruning the files it no longer uses. */
+export type SharedMapAssetRow = {
+  owner: string;
+  audio_path: string | null;
+  audio_paths: Record<string, string> | null;
+  bg_path: string | null;
+  card_path: string | null;
+};
+
 type UserMenuBackgroundRow = {
   id: string;
   user_id: string;
@@ -96,6 +105,11 @@ type StorageUsage = {
 const UUID = "[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}";
 const UUID_RE = new RegExp(`^${UUID}$`, "i");
 const SLUG_RE = /^[a-z0-9]{4,32}$/i;
+/**
+ * An update to a published map goes into a folder of its own under the slug,
+ * since the files already there are cached as immutable and still in use.
+ */
+const SHARED_REVISION_RE = /^r[a-z0-9]{6,16}$/;
 const MAX_SIGNED_PATHS = 100;
 const SIGNED_URL_TTL = "1h";
 const STORAGE_TOKEN_ISSUER = "cascade-storage";
@@ -251,6 +265,9 @@ export async function handleStorageRoute(
   if (sharedRoot && req.method === "DELETE") {
     const auth = await authenticate();
     if (!auth) return storageJson({ error: "unauthorized" }, 401, env);
+    if (url.searchParams.get("prune") === "true") {
+      return pruneSharedMap(sharedRoot[1], auth, env);
+    }
     return deleteSharedMap(
       sharedRoot[1],
       auth,
@@ -275,12 +292,20 @@ export async function handleStorageRoute(
       if (!(await projectOwnedBy(env, auth.supabaseToken, projectId, auth.uid))) {
         return storageJson({ error: "only the project owner can publish" }, 403, env);
       }
-      if (await fetchSharedMapStorageRow(sharedUpload[1], env)) {
-        return storageJson({ error: "shared slug already exists" }, 409, env);
+      let quotaPrefix = `${auth.uid}/${sharedUpload[1]}/`;
+      const existing = await fetchSharedMapStorageRow(sharedUpload[1], env);
+      if (existing) {
+        // Its owner can publish a new version into a revision folder; the
+        // live files are left alone until the row points away from them.
+        const [revision, ...rest] = relativePath.split("/");
+        if (existing.owner !== auth.uid || !SHARED_REVISION_RE.test(revision) || !rest.length) {
+          return storageJson({ error: "shared slug already exists" }, 409, env);
+        }
+        quotaPrefix = `${auth.uid}/${sharedUpload[1]}/${revision}/`;
       }
       const key = `${auth.uid}/${sharedUpload[1]}/${relativePath}`;
       return uploadObject(req, env.SHARED_ASSETS, key, true, auth.uid, env, {
-        prefix: `${auth.uid}/${sharedUpload[1]}/`,
+        prefix: quotaPrefix,
         maxBytes: Number(env.MAX_ASSET_BYTES),
         maxObjects: 100,
       });
@@ -1535,6 +1560,62 @@ async function deleteSharedMap(
   return storageJson({ deleted: true, warnings }, 200, env);
 }
 
+/**
+ * After a shared map is published again under the same link, removes the
+ * files its row no longer points at: the version before, and anything left
+ * by an update that failed part way.
+ */
+async function pruneSharedMap(
+  slug: string,
+  auth: StorageAuthContext,
+  env: WorkerEnv,
+): Promise<Response> {
+  const params = new URLSearchParams({
+    slug: `eq.${slug}`,
+    select: "owner,audio_path,audio_paths,bg_path,card_path",
+    limit: "1",
+  });
+  const response = await supabaseRest(env, `/shared_maps?${params}`, {
+    headers: serviceHeaders(env),
+  });
+  if (!response.ok) throw new Error("could not read shared map");
+  const row = ((await response.json()) as SharedMapAssetRow[])[0];
+  if (!row) return storageJson({ error: "not found" }, 404, env);
+  if (row.owner !== auth.uid && !auth.isAdmin) {
+    return storageJson({ error: "forbidden" }, 403, env);
+  }
+  const keep = sharedMapReferences(row);
+  const prefix = `${row.owner}/${slug}`;
+  const warnings: string[] = [];
+  let removed = 0;
+  try {
+    removed = await deleteR2PrefixExcept(env.SHARED_ASSETS, `${prefix}/`, keep);
+  } catch (error) {
+    warnings.push(errorMessage(error));
+  }
+  if (fallbackEnabled(env)) {
+    try {
+      await deleteSupabasePrefix("shared", prefix, env, [], keep);
+    } catch (error) {
+      warnings.push(errorMessage(error));
+    }
+  }
+  reportCleanupWarnings("shared map prune", slug, warnings);
+  return storageJson({ pruned: removed, warnings }, 200, env);
+}
+
+/** Every stored file a shared map's row uses. */
+export function sharedMapReferences(row: SharedMapAssetRow): Set<string> {
+  const keep = new Set<string>();
+  for (const path of [row.audio_path, row.bg_path, row.card_path]) {
+    if (path) keep.add(path);
+  }
+  for (const path of Object.values(row.audio_paths ?? {})) {
+    if (typeof path === "string" && path) keep.add(path);
+  }
+  return keep;
+}
+
 async function deleteObjectEverywhere(
   r2: R2Bucket,
   supabaseBucket: "maps" | "shared",
@@ -1564,11 +1645,33 @@ async function deleteR2Prefix(bucket: R2Bucket, prefix: string): Promise<void> {
   }
 }
 
+/** Deletes every object under a prefix except those kept; returns how many went. */
+async function deleteR2PrefixExcept(
+  bucket: R2Bucket,
+  prefix: string,
+  keep: ReadonlySet<string>,
+): Promise<number> {
+  const doomed: string[] = [];
+  let cursor: string | undefined;
+  do {
+    const page = await bucket.list({ prefix, limit: 1000, ...(cursor ? { cursor } : {}) });
+    for (const object of page.objects) {
+      if (!keep.has(object.key)) doomed.push(object.key);
+    }
+    cursor = page.truncated ? page.cursor : undefined;
+  } while (cursor);
+  for (let index = 0; index < doomed.length; index += 1000) {
+    await bucket.delete(doomed.slice(index, index + 1000));
+  }
+  return doomed.length;
+}
+
 async function deleteSupabasePrefix(
   bucket: "maps" | "shared",
   prefix: string,
   env: WorkerEnv,
   known: string[] = [],
+  keep?: ReadonlySet<string>,
 ): Promise<void> {
   const paths = new Set(known);
   const pending = [prefix];
@@ -1606,7 +1709,11 @@ async function deleteSupabasePrefix(
       if (entries.length < 1000) break;
     }
   }
-  await removeSupabaseObjects(bucket, [...paths], env);
+  await removeSupabaseObjects(
+    bucket,
+    [...paths].filter((path) => !keep?.has(path)),
+    env,
+  );
 }
 
 async function removeSupabaseObjects(

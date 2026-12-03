@@ -1,20 +1,17 @@
+import { t } from "./i18n/core";
 import { getSupabase } from "./supabase";
 import { siteUrl } from "./siteAssets";
-import { decodeAudioBlob, renderTrimmedAudio } from "./audioTrim";
-import { loadMp3Encoder } from "./lameEncoder";
 import { computeMapStats } from "./mapStats";
 import { computeStarRating } from "./starRating";
 import {
   deleteSharedUpload,
   getSharedAssetUrl,
+  pruneSharedAssets,
   uploadSharedAsset,
 } from "./storage";
 import { activeTimingAt } from "./timing";
 import type { Difficulty, SongMeta, TimingPoint } from "../types";
 
-export const PREVIEW_CLIP_MS = 10000;
-const PREVIEW_FADE_MS = 400;
-const PREVIEW_CLIP_NAME = "preview.mp3";
 const SLUG_ALPHABET = "abcdefghijkmnopqrstuvwxyz23456789";
 const SLUG_LENGTH = 10;
 const SHARED_BYTE_LIMIT = 60 * 1024 * 1024;
@@ -23,7 +20,6 @@ export type SharedMapData = {
   meta: SongMeta;
   timingPoints: TimingPoint[];
   difficulties: Difficulty[];
-  previewClipStartMs?: number;
 };
 
 export type SharedMap = {
@@ -35,7 +31,6 @@ export type SharedMap = {
   data: SharedMapData;
   audioUrl: string | null;
   audioUrls: Record<string, string>;
-  previewUrl: string | null;
   backgroundUrl: string | null;
   cardUrl: string | null;
   keyCounts: number[];
@@ -67,8 +62,8 @@ type SharedRow = {
   created_at: string;
 };
 
-export function makeSlug(): string {
-  const bytes = new Uint8Array(SLUG_LENGTH);
+export function makeSlug(length = SLUG_LENGTH): string {
+  const bytes = new Uint8Array(length);
   crypto.getRandomValues(bytes);
   let out = "";
   for (const b of bytes) out += SLUG_ALPHABET[b % SLUG_ALPHABET.length];
@@ -97,10 +92,6 @@ function publicAudioUrls(
     if (url) urls[name] = url;
   }
   return urls;
-}
-
-export function previewClipUrl(owner: string, slug: string): string | null {
-  return publicUrl(`${owner}/${slug}/${PREVIEW_CLIP_NAME}`);
 }
 
 function num(value: number | string | null | undefined): number | null {
@@ -139,10 +130,15 @@ export type PublishParams = {
   projectId: string;
   data: SharedMapData;
   audioFiles: { name: string; blob: Blob }[];
+  /** The song the first playable difficulty uses, kept as the page's main audio. */
   previewAudioName?: string | null;
   background: { name: string; blob: Blob } | null;
   card: Blob | null;
-  previewStartMs?: number;
+  /**
+   * The link to publish this version to. It keeps its address and views and
+   * shows the new version from then on; without it a new link is made.
+   */
+  slug?: string | null;
 };
 
 function extensionOf(name: string, fallback: string): string {
@@ -151,36 +147,19 @@ function extensionOf(name: string, fallback: string): string {
   return /^[a-z0-9]{1,5}$/.test(ext) ? ext : fallback;
 }
 
-export async function makePreviewClip(
-  audio: Blob,
-  startMs: number,
-): Promise<{ blob: Blob; ext: string; startMs: number } | null> {
-  const AC =
-    window.AudioContext ||
-    (window as unknown as { webkitAudioContext?: typeof AudioContext })
-      .webkitAudioContext;
-  if (!AC) return null;
-  const ctx = new AC({ sampleRate: 44100 });
-  try {
-    const buffer = await decodeAudioBlob(audio, ctx);
-    if (!buffer) return null;
-    const durationMs = buffer.duration * 1000;
-    const start = Math.max(0, Math.min(startMs, Math.max(0, durationMs - 1000)));
-    const encoded = renderTrimmedAudio(buffer, {
-      startMs: start,
-      endMs: Math.min(durationMs, start + PREVIEW_CLIP_MS),
-      fadeInMs: PREVIEW_FADE_MS,
-      fadeOutMs: PREVIEW_FADE_MS,
-    });
-    if (encoded.ext !== "mp3") return null;
-    return { blob: encoded.blob, ext: encoded.ext, startMs: start };
-  } catch {
-    return null;
-  } finally {
-    void ctx.close().catch(() => {});
-  }
+/**
+ * The folder a new version of an existing link is uploaded to. Published
+ * files are cached as immutable, so a new version never reuses their names.
+ */
+export function revisionFolder(): string {
+  return `r${makeSlug(9)}`;
 }
 
+/**
+ * Publishes the map to a public page. With `slug`, the existing link is
+ * updated in place: the new files go up beside the old ones, the row is
+ * pointed at them, and then the old files are removed.
+ */
 export async function publishSharedMap(params: PublishParams): Promise<string> {
   const supabase = await getSupabase();
   const { ownerId, projectId, data, audioFiles, background, card } = params;
@@ -188,19 +167,10 @@ export async function publishSharedMap(params: PublishParams): Promise<string> {
     audioFiles.find((audio) => audio.name === params.previewAudioName) ??
     audioFiles[0] ??
     null;
-  let previewClip: Awaited<ReturnType<typeof makePreviewClip>> = null;
-  if (previewAudio) {
-    await loadMp3Encoder().catch(() => {});
-    previewClip = await makePreviewClip(
-      previewAudio.blob,
-      params.previewStartMs ?? 0,
-    );
-  }
   const bytes =
     audioFiles.reduce((sum, audio) => sum + audio.blob.size, 0) +
     (background?.blob.size ?? 0) +
-    (card?.size ?? 0) +
-    (previewClip?.blob.size ?? 0);
+    (card?.size ?? 0);
   if (bytes > SHARED_BYTE_LIMIT) {
     throw new Error(
       `Shared assets are ${(bytes / 1048576).toFixed(0)} MB, over the ` +
@@ -208,10 +178,12 @@ export async function publishSharedMap(params: PublishParams): Promise<string> {
     );
   }
 
-  const slug = makeSlug();
+  const updating = !!params.slug;
+  const slug = params.slug || makeSlug();
+  const folder = updating ? `${revisionFolder()}/` : "";
   const uploaded: { path: string; bytes: number }[] = [];
   const put = async (path: string, blob: Blob): Promise<string> => {
-    const storedPath = await uploadSharedAsset(slug, path, blob, projectId);
+    const storedPath = await uploadSharedAsset(slug, `${folder}${path}`, blob, projectId);
     uploaded.push({ path: storedPath, bytes: blob.size });
     return storedPath;
   };
@@ -225,24 +197,17 @@ export async function publishSharedMap(params: PublishParams): Promise<string> {
       );
     }
     const audioPath = previewAudio ? audioPaths[previewAudio.name] : null;
-    if (previewClip) await put(PREVIEW_CLIP_NAME, previewClip.blob);
     const bgPath = background
       ? await put(`bg.${extensionOf(background.name, "jpg")}`, background.blob)
       : null;
     const cardPath = card ? await put("card.png", card) : null;
 
     const summary = summarise(data);
-    const { error } = await supabase.from("shared_maps").insert({
-      slug,
-      project_id: projectId,
-      owner: ownerId,
+    const fields = {
       title: data.meta.title || "Untitled",
       artist: data.meta.artist || "",
       creator: data.meta.creator || "",
-      data:
-        previewClip == null
-          ? data
-          : { ...data, previewClipStartMs: previewClip.startMs },
+      data,
       audio_path: audioPath,
       audio_paths: audioPaths,
       bg_path: bgPath,
@@ -254,13 +219,33 @@ export async function publishSharedMap(params: PublishParams): Promise<string> {
       note_count: summary.noteCount,
       asset_count: uploaded.length,
       asset_bytes: uploaded.reduce((sum, asset) => sum + asset.bytes, 0),
-    });
-    if (error) throw new Error(error.message);
-    return slug;
+    };
+    if (updating) {
+      const { data: rows, error } = await supabase
+        .from("shared_maps")
+        .update({ ...fields, project_id: projectId, updated_at: new Date().toISOString() })
+        .eq("slug", slug)
+        .select("slug");
+      if (error) throw new Error(error.message);
+      if (!rows?.length) throw new Error(t("share.updateFailed"));
+    } else {
+      const { error } = await supabase.from("shared_maps").insert({
+        slug,
+        project_id: projectId,
+        owner: ownerId,
+        ...fields,
+      });
+      if (error) throw new Error(error.message);
+    }
   } catch (error) {
-    await deleteSharedUpload(slug).catch(() => {});
+    // A new link takes its files with it; an update leaves the live version
+    // and removes only what it had uploaded.
+    if (updating) await pruneSharedAssets(slug).catch(() => {});
+    else await deleteSharedUpload(slug).catch(() => {});
     throw error;
   }
+  if (updating) await pruneSharedAssets(slug).catch(() => {});
+  return slug;
 }
 
 export async function loadSharedMap(slug: string): Promise<SharedMap | null> {
@@ -284,7 +269,6 @@ export async function loadSharedMap(slug: string): Promise<SharedMap | null> {
     data: row.data,
     audioUrl: publicUrl(row.audio_path),
     audioUrls: publicAudioUrls(row.audio_paths),
-    previewUrl: previewClipUrl(row.owner, row.slug),
     backgroundUrl: publicUrl(row.bg_path),
     cardUrl: publicUrl(row.card_path),
     keyCounts: row.key_counts ?? [],
@@ -297,19 +281,26 @@ export async function loadSharedMap(slug: string): Promise<SharedMap | null> {
   };
 }
 
+export type ProjectSharedMap = {
+  slug: string;
+  /** When the link last took a version of the map. */
+  updatedAt: string;
+};
+
 export async function findSharedMapForProject(
   projectId: string,
-): Promise<string | null> {
+): Promise<ProjectSharedMap | null> {
   const supabase = await getSupabase();
   const { data, error } = await supabase
     .from("shared_maps")
-    .select("slug")
+    .select("slug,created_at,updated_at")
     .eq("project_id", projectId)
     .order("created_at", { ascending: false })
     .limit(1)
     .maybeSingle();
   if (error) throw new Error(error.message);
-  return (data as { slug: string } | null)?.slug ?? null;
+  const row = data as { slug: string; created_at: string; updated_at: string | null } | null;
+  return row ? { slug: row.slug, updatedAt: row.updated_at ?? row.created_at } : null;
 }
 
 export async function countSharedView(slug: string): Promise<void> {

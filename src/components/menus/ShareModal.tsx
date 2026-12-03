@@ -4,6 +4,7 @@ import { Button, TextInput } from "../ui/Controls";
 import { Dropdown } from "../ui/Dropdown";
 import { HoldConfirmDialog } from "../ui/HoldConfirmDialog";
 import { SkeletonRows } from "../ui/Skeleton";
+import { TimeAgo } from "../comments/PostText";
 import { useT } from "../../lib/i18n";
 import {
   listCollaborators,
@@ -19,17 +20,20 @@ export function ShareModal({
   onClose,
   projectId,
   canPublish = false,
-  publicUrl = null,
+  publicLink = null,
   onPublish,
 }: {
   open: boolean;
   onClose: () => void;
   projectId: string | null;
   canPublish?: boolean;
-  publicUrl?: string | null;
-  onPublish?: () => Promise<string>;
+  /** The map's public link, and when it last took a version of the map. */
+  publicLink?: { url: string; updatedAt: string } | null;
+  /** Publishes the map; with `update`, its existing link takes the version open now. */
+  onPublish?: (update?: boolean) => Promise<string>;
 }) {
-  const [publishing, setPublishing] = useState(false);
+  const [publishing, setPublishing] = useState<"create" | "update" | null>(null);
+  const [updated, setUpdated] = useState(false);
   const [copied, setCopied] = useState(false);
   const [list, setList] = useState<Collaborator[] | null>(null);
   const [username, setUsername] = useState("");
@@ -46,6 +50,22 @@ export function ShareModal({
       .catch((e) =>
         setError(e instanceof Error ? e.message : t("share.loadFailed")),
       );
+  };
+
+  const publish = (update: boolean) => {
+    if (!onPublish || publishing) return;
+    setPublishing(update ? "update" : "create");
+    setError(null);
+    onPublish(update)
+      .then(() => {
+        if (!update) return;
+        setUpdated(true);
+        setTimeout(() => setUpdated(false), 2000);
+      })
+      .catch((e) =>
+        setError(e instanceof Error ? e.message : t("share.publishFailed")),
+      )
+      .finally(() => setPublishing(null));
   };
 
   useEffect(() => {
@@ -136,36 +156,46 @@ export function ShareModal({
               <div className="mb-2 text-xs font-semibold text-slate-300">
                 {t("share.publicLink")}
               </div>
-              {publicUrl ? (
-                <div className="flex items-center gap-2">
-                  <TextInput value={publicUrl} readOnly className="flex-1" />
-                  <Button
-                    data-sound="copy"
-                    onClick={() => {
-                      void navigator.clipboard.writeText(publicUrl).then(() => {
-                        setCopied(true);
-                        setTimeout(() => setCopied(false), 1500);
-                      });
-                    }}
-                  >
-                    {copied ? t("common.copied") : t("common.copy")}
-                  </Button>
-                </div>
+              {publicLink ? (
+                <>
+                  <div className="flex items-center gap-2">
+                    <TextInput value={publicLink.url} readOnly className="flex-1" />
+                    <Button
+                      data-sound="copy"
+                      onClick={() => {
+                        void navigator.clipboard.writeText(publicLink.url).then(() => {
+                          setCopied(true);
+                          setTimeout(() => setCopied(false), 1500);
+                        });
+                      }}
+                    >
+                      {copied ? t("common.copied") : t("common.copy")}
+                    </Button>
+                  </div>
+                  <div className="mt-2 flex items-center gap-2">
+                    <span className="min-w-0 flex-1 text-[11px] text-slate-400">
+                      {t("share.lastUpdated")}{" "}
+                      <TimeAgo iso={publicLink.updatedAt} className="text-slate-300" />
+                    </span>
+                    <Button
+                      size="sm"
+                      disabled={publishing !== null}
+                      onClick={() => publish(true)}
+                      title={t("share.updateHint")}
+                    >
+                      {publishing === "update"
+                        ? t("share.updating")
+                        : updated
+                          ? t("share.updated")
+                          : t("share.update")}
+                    </Button>
+                  </div>
+                </>
               ) : (
                 <Button
                   variant="accent"
-                  disabled={publishing}
-                  onClick={() => {
-                    setPublishing(true);
-                    setError(null);
-                    onPublish()
-                      .catch((e) =>
-                        setError(
-                          e instanceof Error ? e.message : t("share.publishFailed"),
-                        ),
-                      )
-                      .finally(() => setPublishing(false));
-                  }}
+                  disabled={publishing !== null}
+                  onClick={() => publish(false)}
                 >
                   {publishing ? "…" : t("share.publish")}
                 </Button>

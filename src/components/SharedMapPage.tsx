@@ -1,18 +1,27 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useAuth } from "../lib/auth";
 import { useT } from "../lib/i18n";
-import { SharedMapPreview } from "./SharedMapPreview";
+import { SharedMapPlayer } from "./SharedMapPlayer";
 import { cardChips, formatLength } from "../lib/shareCard";
 import { computeStarRating, starColor, starTextOn } from "../lib/starRating";
 import { resolveSharedAudioUrl } from "../lib/sharedMapAudio";
+import {
+  SHARE_MAX_SCROLL_SPEED,
+  SHARE_MIN_SCROLL_SPEED,
+  readSharePlayer,
+  writeSharePlayer,
+  type SharePlayerSettings,
+} from "../lib/sharedMapPlayer";
+import { PRESET_SKINS } from "../lib/presetSkins";
 import {
   countSharedView,
   loadSharedMap,
   requestSharedMapAccess,
   type SharedMap,
 } from "../lib/sharedMap";
-import type { LoadedFile } from "../types";
+import type { LoadedFile, LoadedSkin, ManiaKeymodeSkin } from "../types";
 import { Dropdown } from "./ui/Dropdown";
+import { Slider } from "./ui/Controls";
 
 async function fetchAsset(
   url: string | null,
@@ -29,27 +38,102 @@ async function fetchAsset(
   }
 }
 
+type PageSkin = {
+  fileName: string;
+  skin: LoadedSkin;
+  keymode: (keys: number) => ManiaKeymodeSkin;
+};
+
+/** Loads the bundled skin picked on the page; null is Cascade's own look. */
+function usePageSkin(fileName: string): { skin: PageSkin | null; loading: boolean; failed: boolean } {
+  const [skin, setSkin] = useState<PageSkin | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const current = useRef<PageSkin | null>(null);
+
+  useEffect(() => {
+    const replace = (next: PageSkin | null) => {
+      const old = current.current;
+      current.current = next;
+      setSkin(next);
+      if (old && old !== next) old.skin.dispose();
+    };
+    setFailed(false);
+    const preset = PRESET_SKINS.find((p) => p.fileName === fileName);
+    if (!preset) {
+      setLoading(false);
+      replace(null);
+      return;
+    }
+    if (current.current?.fileName === fileName) return;
+    let cancelled = false;
+    setLoading(true);
+    void (async () => {
+      const [blob, skinImport] = await Promise.all([
+        fetch(preset.url)
+          .then((res) => (res.ok ? res.blob() : null))
+          .catch(() => null),
+        import("../lib/skinImport"),
+      ]);
+      const loaded = blob ? await skinImport.importOsk(blob, fileName).catch(() => null) : null;
+      if (cancelled) {
+        loaded?.dispose();
+        return;
+      }
+      setLoading(false);
+      if (!loaded) {
+        setFailed(true);
+        replace(null);
+        return;
+      }
+      replace({ fileName, skin: loaded, keymode: (keys) => skinImport.keymodeSkin(loaded, keys) });
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [fileName]);
+
+  useEffect(() => () => current.current?.skin.dispose(), []);
+  return { skin, loading, failed };
+}
+
 export function SharedMapPage({
   slug,
   onOpen,
   cascadeTag = true,
+  hitsounds = true,
 }: {
   slug: string;
-  onOpen: (file: File) => void;
+  /**
+   * Opens the map in Cascade. With a difficulty's name, a playtest of it
+   * starts once the map is open.
+   */
+  onOpen: (file: File, playtestDifficulty?: string) => void;
   /** Adds "Cascade" to the tags of the .osz this page builds; defaults to on. */
   cascadeTag?: boolean;
+  /** Whether autoplay sounds its hits, from the app's hitsound setting. */
+  hitsounds?: boolean;
 }) {
   const t = useT();
   const { user } = useAuth();
   const [map, setMap] = useState<SharedMap | null>(null);
   const [state, setState] = useState<"loading" | "ready" | "missing">("loading");
-  const [busy, setBusy] = useState<"open" | "download" | null>(null);
+  const [busy, setBusy] = useState<"playtest" | "open" | "download" | null>(null);
   const [access, setAccess] = useState<"idle" | "sending" | "sent">("idle");
   const [accessError, setAccessError] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const [previewDifficultyId, setPreviewDifficultyId] = useState<string | null>(
     null,
   );
+  const [settings, setSettings] = useState<SharePlayerSettings>(readSharePlayer);
+  const patchSettings = useCallback((patch: Partial<SharePlayerSettings>) => {
+    setSettings((prev) => {
+      const next = { ...prev, ...patch };
+      writeSharePlayer(next);
+      return next;
+    });
+  }, []);
+  const pageSkin = usePageSkin(settings.skin);
 
   const requestAccess = useCallback(() => {
     if (access !== "idle") return;
@@ -83,22 +167,6 @@ export function SharedMapPage({
       cancelled = true;
     };
   }, [slug]);
-
-  const [clipReady, setClipReady] = useState(false);
-
-  useEffect(() => {
-    setClipReady(false);
-    if (!map?.previewUrl) return;
-    let cancelled = false;
-    fetch(map.previewUrl, { method: "HEAD" })
-      .then((res) => {
-        if (!cancelled && res.ok) setClipReady(true);
-      })
-      .catch(() => {});
-    return () => {
-      cancelled = true;
-    };
-  }, [map]);
 
   useEffect(() => {
     if (!map) return;
@@ -165,13 +233,16 @@ export function SharedMapPage({
         )
       : null;
 
-  const usePreviewClip =
-    clipReady &&
-    preview != null &&
-    map?.data.previewClipStartMs != null &&
-    preview.id === previewDifficulties[0]?.id &&
-    previewAudioUrl === map?.audioUrl &&
-    (preview.audioRate ?? 1) === 1;
+  const previewTimingPoints = useMemo(
+    () =>
+      preview?.timingPoints.length ? preview.timingPoints : (map?.data.timingPoints ?? []),
+    [preview, map],
+  );
+
+  const keymode = useMemo(
+    () => (pageSkin.skin && preview ? pageSkin.skin.keymode(preview.keyCount) : null),
+    [pageSkin.skin, preview],
+  );
 
   const makeOsz = useCallback(async (): Promise<Blob | null> => {
     if (!map) return null;
@@ -215,21 +286,29 @@ export function SharedMapPage({
     });
   }, [map, cascadeTag, t]);
 
-  const open = useCallback(async () => {
-    if (!map || busy) return;
-    setBusy("open");
-    setActionError(null);
-    try {
-      const blob = await makeOsz();
-      if (blob) onOpen(new File([blob], `${map.title || "map"}.osz`));
-    } catch (error) {
-      setActionError(
-        error instanceof Error ? error.message : "Could not open this map.",
-      );
-    } finally {
-      setBusy(null);
-    }
-  }, [busy, makeOsz, map, onOpen]);
+  const open = useCallback(
+    async (playtest: boolean) => {
+      if (!map || busy) return;
+      setBusy(playtest ? "playtest" : "open");
+      setActionError(null);
+      try {
+        const blob = await makeOsz();
+        if (blob) {
+          onOpen(
+            new File([blob], `${map.title || "map"}.osz`),
+            playtest && preview ? preview.name : undefined,
+          );
+        }
+      } catch (error) {
+        setActionError(
+          error instanceof Error ? error.message : "Could not open this map.",
+        );
+      } finally {
+        setBusy(null);
+      }
+    },
+    [busy, makeOsz, map, onOpen, preview],
+  );
 
   const download = useCallback(async () => {
     if (!map || busy) return;
@@ -280,6 +359,10 @@ export function SharedMapPage({
   }
 
   const star = map.starRating ?? 0;
+  const skinOptions = [
+    { value: "none", label: "Cascade" },
+    ...PRESET_SKINS.map((preset) => ({ value: preset.fileName, label: preset.name })),
+  ];
 
   return (
     <div className="h-full overflow-y-auto">
@@ -296,10 +379,10 @@ export function SharedMapPage({
           </div>
         )}
 
-        <div className="relative mx-auto flex max-w-3xl flex-col px-6 py-14">
+        <div className="relative mx-auto flex max-w-4xl flex-col px-5 py-10 sm:px-6 sm:py-12">
           <a
             href="/"
-            className="mb-10 flex items-center gap-3 self-start text-slate-300 transition hover:text-white"
+            className="mb-8 flex items-center gap-3 self-start text-slate-300 transition hover:text-white"
           >
             <img src="/favicon.png?v=4" alt="" aria-hidden className="h-8 w-8 rounded-lg" />
             <span className="text-base font-bold">Cascade</span>
@@ -317,7 +400,7 @@ export function SharedMapPage({
             </p>
           )}
 
-          <div className="mt-6 flex flex-wrap items-center gap-2">
+          <div className="mt-5 flex flex-wrap items-center gap-2">
             {star > 0 && (
               <span
                 className="rounded-lg px-3 py-1.5 text-sm font-bold"
@@ -336,48 +419,102 @@ export function SharedMapPage({
             ))}
           </div>
 
-          {previewOptions.length > 1 && preview && (
-            <div className="mx-auto mt-8 grid w-full max-w-[260px] gap-1.5">
-              <span className="text-xs font-semibold uppercase tracking-wide text-slate-400">
-                {t("shared.difficulty")}
-              </span>
-              <Dropdown
-                className="w-full"
-                aria-label={t("shared.difficulty")}
-                value={preview.id}
-                options={previewOptions.map((option) => ({
-                  value: option.id,
-                  label: `${option.label || t("common.untitled")} · ${option.keyCount}K · ★ ${option.starRating.toFixed(2)}`,
-                }))}
-                onChange={setPreviewDifficultyId}
-              />
-            </div>
-          )}
-
           {preview && (
-            <SharedMapPreview
-              key={`${preview.id}-${usePreviewClip ? "clip" : "audio"}`}
-              notes={preview.notes}
-              keyCount={preview.keyCount}
-              previewTime={preview.previewTime}
-              audioUrl={usePreviewClip ? map.previewUrl : previewAudioUrl}
-              audioRate={preview.audioRate}
-              preservePitch={preview.preservePitch}
-              clipStartsAtZero={usePreviewClip}
-              startTimeMs={
-                usePreviewClip ? map.data.previewClipStartMs : undefined
-              }
-              label={t("shared.preview")}
-              stopLabel={t("shared.stopPreview")}
-            />
+            <section className="mt-8" aria-label={t("shared.preview")}>
+              <SharedMapPlayer
+                key={preview.id}
+                difficulty={preview}
+                timingPoints={previewTimingPoints}
+                audioUrl={previewAudioUrl}
+                scrollSpeed={settings.scrollSpeed}
+                skin={pageSkin.skin?.skin ?? null}
+                keymode={keymode}
+                volume={settings.volume}
+                hitsounds={hitsounds}
+              />
+              <div className="mt-4 grid gap-x-5 gap-y-3 sm:grid-cols-2 lg:grid-cols-4">
+                {previewOptions.length > 1 && (
+                  <label className="grid gap-1.5">
+                    <span className="flex h-4 items-center text-xs font-medium text-slate-400">{t("shared.difficulty")}</span>
+                    <Dropdown
+                      className="w-full"
+                      aria-label={t("shared.difficulty")}
+                      value={preview.id}
+                      options={previewOptions.map((option) => ({
+                        value: option.id,
+                        label: `${option.label || t("common.untitled")} · ${option.keyCount}K · ★ ${option.starRating.toFixed(2)}`,
+                      }))}
+                      onChange={setPreviewDifficultyId}
+                    />
+                  </label>
+                )}
+                <label className="grid gap-1.5">
+                  <span className="flex h-4 items-center justify-between text-xs font-medium text-slate-400">
+                    {t("nav.skin")}
+                    {pageSkin.loading && <span className="text-slate-500">{t("common.loading")}</span>}
+                    {pageSkin.failed && <span className="text-rose-300">{t("shared.skinFailed")}</span>}
+                  </span>
+                  <Dropdown
+                    className="w-full"
+                    aria-label={t("nav.skin")}
+                    value={settings.skin}
+                    options={skinOptions}
+                    onChange={(skin) => patchSettings({ skin })}
+                  />
+                </label>
+                <div className="grid gap-1.5">
+                  <span className="flex h-4 items-center justify-between text-xs font-medium text-slate-400">
+                    {t("settings.scrollSpeed")}
+                    <span className="tabular-nums text-slate-200">{settings.scrollSpeed}</span>
+                  </span>
+                  <Slider
+                    className="h-9"
+                    value={settings.scrollSpeed}
+                    min={SHARE_MIN_SCROLL_SPEED}
+                    max={SHARE_MAX_SCROLL_SPEED}
+                    onChange={(scrollSpeed) => patchSettings({ scrollSpeed })}
+                    aria-label={t("settings.scrollSpeed")}
+                  />
+                </div>
+                <div className="grid gap-1.5">
+                  <span className="flex h-4 items-center justify-between text-xs font-medium text-slate-400">
+                    {t("shared.volume")}
+                    <span className="tabular-nums text-slate-200">{Math.round(settings.volume * 100)}%</span>
+                  </span>
+                  <Slider
+                    className="h-9"
+                    value={Math.round(settings.volume * 100)}
+                    min={0}
+                    max={100}
+                    onChange={(volume) => patchSettings({ volume: volume / 100 })}
+                    aria-label={t("shared.volume")}
+                  />
+                </div>
+              </div>
+            </section>
           )}
 
           <div className="mt-8 flex flex-wrap gap-3">
+            {preview && (
+              <button
+                type="button"
+                onClick={() => void open(true)}
+                disabled={busy !== null}
+                title={t("shared.playtestHint")}
+                className="rounded-xl bg-accent px-6 py-3 text-sm font-semibold text-white transition hover:bg-accent-soft disabled:opacity-60"
+              >
+                {busy === "playtest" ? t("common.loading") : t("shared.playtest")}
+              </button>
+            )}
             <button
               type="button"
-              onClick={open}
+              onClick={() => void open(false)}
               disabled={busy !== null}
-              className="rounded-xl bg-accent px-6 py-3 text-sm font-semibold text-white transition hover:bg-accent-soft disabled:opacity-60"
+              className={
+                preview
+                  ? "rounded-xl border border-white/15 px-6 py-3 text-sm font-semibold text-slate-200 transition hover:bg-white/5 disabled:opacity-60"
+                  : "rounded-xl bg-accent px-6 py-3 text-sm font-semibold text-white transition hover:bg-accent-soft disabled:opacity-60"
+              }
             >
               {busy === "open" ? t("common.loading") : t("shared.openInCascade")}
             </button>

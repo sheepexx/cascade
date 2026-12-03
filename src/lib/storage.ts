@@ -315,6 +315,14 @@ export async function deleteSharedUpload(slug: string): Promise<void> {
   );
 }
 
+/** Removes a published link's files that its current version no longer uses. */
+export async function pruneSharedAssets(slug: string): Promise<void> {
+  await workerJson<{ pruned: number }>(
+    `/storage/shared/${encodeURIComponent(slug)}?prune=true`,
+    { method: "DELETE", headers: sessionAuthHeaders() },
+  );
+}
+
 function projectRelativePath(projectId: string, storagePath: string): string {
   const prefix = `${projectId}/`;
   if (!storagePath.startsWith(prefix) || storagePath.length === prefix.length) {

@@ -128,9 +128,142 @@ describe("shared publication ownership", () => {
     expect(String(fetchMock.mock.calls[1][0])).toContain(`/shared_maps?`);
   });
 
-  function sharedUploadRequest(ownedProjectId?: string): Request {
+  it("lets the owner publish a new version of a link into a revision folder", async () => {
+    const put = vi.fn(async (key: string) => ({ key, size: 3, etag: "etag" }));
+    const env = sharedUploadEnv(put);
+    vi.stubGlobal(
+      "fetch",
+      vi
+        .fn()
+        .mockResolvedValueOnce(jsonResponse([{ id: projectId }]))
+        .mockResolvedValueOnce(jsonResponse([{ id: "row", owner }])),
+    );
+    const request = sharedUploadRequest(projectId, "rabc12345/card.png");
+
+    const response = await handleStorageRoute(request, new URL(request.url), env, async () => auth);
+
+    expect(response?.status).toBe(200);
+    expect(await response?.json()).toMatchObject({ path: `${owner}/testslug/rabc12345/card.png` });
+  });
+
+  it("keeps the live files of a published link from being overwritten", async () => {
+    const put = vi.fn();
+    const env = sharedUploadEnv(put);
+    vi.stubGlobal(
+      "fetch",
+      vi
+        .fn()
+        .mockResolvedValueOnce(jsonResponse([{ id: projectId }]))
+        .mockResolvedValueOnce(jsonResponse([{ id: "row", owner }])),
+    );
+    const request = sharedUploadRequest(projectId);
+
+    const response = await handleStorageRoute(request, new URL(request.url), env, async () => auth);
+
+    expect(response?.status).toBe(409);
+    expect(put).not.toHaveBeenCalled();
+  });
+
+  it("refuses a new version of someone else's link", async () => {
+    const put = vi.fn();
+    const env = sharedUploadEnv(put);
+    vi.stubGlobal(
+      "fetch",
+      vi
+        .fn()
+        .mockResolvedValueOnce(jsonResponse([{ id: projectId }]))
+        .mockResolvedValueOnce(
+          jsonResponse([{ id: "row", owner: "0d6e64b0-4cf4-4a39-9a43-5d1c46f3c3a1" }]),
+        ),
+    );
+    const request = sharedUploadRequest(projectId, "rabc12345/card.png");
+
+    const response = await handleStorageRoute(request, new URL(request.url), env, async () => auth);
+
+    expect(response?.status).toBe(409);
+    expect(put).not.toHaveBeenCalled();
+  });
+
+  it("prunes only the files a link no longer points at", async () => {
+    const keys = [
+      `${owner}/testslug/audio-0.mp3`,
+      `${owner}/testslug/preview.mp3`,
+      `${owner}/testslug/card.png`,
+      `${owner}/testslug/rnew12345/audio-0.mp3`,
+      `${owner}/testslug/rnew12345/card.png`,
+      `${owner}/testslug/rfailed99/audio-0.mp3`,
+    ];
+    const deleted: string[] = [];
+    const bucket = {
+      async list() {
+        return { objects: keys.map((key) => ({ key, size: 1 })), truncated: false };
+      },
+      async delete(batch: string[]) {
+        deleted.push(...batch);
+      },
+    } as unknown as R2Bucket;
+    const env = { ...sharedUploadEnv(vi.fn()), SHARED_ASSETS: bucket };
+    const fetchMock = vi.fn().mockResolvedValueOnce(
+      jsonResponse([
+        {
+          owner,
+          audio_path: `${owner}/testslug/rnew12345/audio-0.mp3`,
+          audio_paths: { "song.mp3": `${owner}/testslug/rnew12345/audio-0.mp3` },
+          bg_path: null,
+          card_path: `${owner}/testslug/rnew12345/card.png`,
+        },
+      ]),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+    const request = new Request("https://worker.test/storage/shared/testslug?prune=true", {
+      method: "DELETE",
+    });
+
+    const response = await handleStorageRoute(request, new URL(request.url), env, async () => auth);
+
+    expect(response?.status).toBe(200);
+    expect(await response?.json()).toMatchObject({ pruned: 4 });
+    expect(deleted.sort()).toEqual(
+      [
+        `${owner}/testslug/audio-0.mp3`,
+        `${owner}/testslug/preview.mp3`,
+        `${owner}/testslug/card.png`,
+        `${owner}/testslug/rfailed99/audio-0.mp3`,
+      ].sort(),
+    );
+    expect(String(fetchMock.mock.calls[0][0])).toContain("/shared_maps?");
+  });
+
+  it("does not prune someone else's link", async () => {
+    const bucket = { list: vi.fn(), delete: vi.fn() } as unknown as R2Bucket;
+    const env = { ...sharedUploadEnv(vi.fn()), SHARED_ASSETS: bucket };
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValueOnce(
+        jsonResponse([
+          {
+            owner: "0d6e64b0-4cf4-4a39-9a43-5d1c46f3c3a1",
+            audio_path: null,
+            audio_paths: {},
+            bg_path: null,
+            card_path: null,
+          },
+        ]),
+      ),
+    );
+    const request = new Request("https://worker.test/storage/shared/testslug?prune=true", {
+      method: "DELETE",
+    });
+
+    const response = await handleStorageRoute(request, new URL(request.url), env, async () => auth);
+
+    expect(response?.status).toBe(403);
+    expect(bucket.delete).not.toHaveBeenCalled();
+  });
+
+  function sharedUploadRequest(ownedProjectId?: string, path = "card.png"): Request {
     const query = ownedProjectId ? `?projectId=${ownedProjectId}` : "";
-    return new Request(`https://worker.test/storage/shared/testslug/card.png${query}`, {
+    return new Request(`https://worker.test/storage/shared/testslug/${path}${query}`, {
       method: "PUT",
       headers: {
         "Content-Length": "3",

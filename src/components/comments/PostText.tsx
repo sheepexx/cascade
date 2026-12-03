@@ -47,7 +47,13 @@ const STEPS: [Intl.RelativeTimeFormatUnit, number][] = [
 ];
 
 /** "5 minutes ago", kept current, with the exact time on hover. */
-export function TimeAgo({ iso }: { iso: string }) {
+export function TimeAgo({
+  iso,
+  className = "shrink-0 text-[11px] text-slate-500",
+}: {
+  iso: string;
+  className?: string;
+}) {
   const { locale } = useLocale();
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
@@ -65,7 +71,7 @@ export function TimeAgo({ iso }: { iso: string }) {
   }, [at, now, locale]);
   if (!Number.isFinite(at)) return null;
   return (
-    <time dateTime={iso} title={new Date(at).toLocaleString(locale)} className="shrink-0 text-[11px] text-slate-500">
+    <time dateTime={iso} title={new Date(at).toLocaleString(locale)} className={className}>
       {text}
     </time>
   );

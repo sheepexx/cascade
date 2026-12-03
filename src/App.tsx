@@ -76,8 +76,8 @@ import {
   sharedMapUrl,
   slugFromPath,
   summarise as summariseSharedMap,
+  type ProjectSharedMap,
 } from "./lib/sharedMap";
-import { previewStartMs } from "./lib/sharedMapPreview";
 import { renderShareCard } from "./lib/shareCard";
 import { VersionHistoryModal } from "./components/menus/VersionHistoryModal";
 import { batchApplyDifficulties, type BatchRequest } from "./lib/batchApply";
@@ -1473,18 +1473,20 @@ export default function App() {
     !playtest.active &&
     (hasProject || menuOpen || (phoneViewport && !sharedSlug));
 
-  const [publicMapUrl, setPublicMapUrl] = useState<string | null>(null);
+  const [publicMap, setPublicMap] = useState<ProjectSharedMap | null>(null);
+  const publicMapRef = useRef(publicMap);
+  publicMapRef.current = publicMap;
 
   useEffect(() => {
-    setPublicMapUrl(null);
+    setPublicMap(null);
   }, [cloudProjectId]);
 
   useEffect(() => {
     if (modal !== "share" || !cloudProjectId) return;
     let cancelled = false;
     findSharedMapForProject(cloudProjectId)
-      .then((slug) => {
-        if (!cancelled && slug) setPublicMapUrl(sharedMapUrl(slug));
+      .then((found) => {
+        if (!cancelled && found) setPublicMap(found);
       })
       .catch(() => {});
     return () => {
@@ -1492,7 +1494,8 @@ export default function App() {
     };
   }, [modal, cloudProjectId]);
 
-  const publishCurrentMap = useCallback(async (): Promise<string> => {
+  /** Publishes the map to its public link; with `update`, the link it already has takes this version. */
+  const publishCurrentMap = useCallback(async (update = false): Promise<string> => {
     const owner = authUserRef.current;
     if (!owner) throw new Error(t("app.publishSignIn"));
     const projectId = cloudProjectIdRef.current;
@@ -1551,14 +1554,10 @@ export default function App() {
       previewAudioName: previewDifficulty?.audioFilename ?? null,
       background: bgFile ? { name: bgFile.name, blob: bgFile.blob } : null,
       card,
-      previewStartMs: previewStartMs(
-        previewDifficulty?.notes ?? [],
-        previewDifficulty?.previewTime ?? -1,
-      ) * (previewDifficulty?.audioRate ?? 1),
+      slug: update ? publicMapRef.current?.slug : null,
     });
-    const url = sharedMapUrl(slug);
-    setPublicMapUrl(url);
-    return url;
+    setPublicMap({ slug, updatedAt: new Date().toISOString() });
+    return sharedMapUrl(slug);
   }, [t, cloudProjectIdRef]);
   const [importingMap, setImportingMap] = useState(false);
   useEffect(() => {
@@ -2267,7 +2266,7 @@ export default function App() {
     setPendingImport,
     setPendingOsuDiffs,
     setProjectStarted,
-    setPublicMapUrl,
+    setPublicMap,
     setReferenceId,
     setSampleFiles,
     setTimingPoints,
@@ -2278,16 +2277,36 @@ export default function App() {
     videoFilesRef,
   });
 
+  // "Playtest it" on a map's public page: the difficulty to play once the map
+  // it opens is in, by name, since importing gives difficulties new ids.
+  const [sharedPlaytest, setSharedPlaytest] = useState<string | null>(null);
   const openSharedMap = useCallback(
-    (file: File) => {
+    (file: File, playtestDifficulty?: string) => {
       setSharedSlug(null);
       if (typeof history !== "undefined") {
         history.replaceState(null, "", "/");
       }
+      setSharedPlaytest(playtestDifficulty ?? null);
       void importMapFile(file);
     },
     [importMapFile],
   );
+  useEffect(() => {
+    if (sharedPlaytest === null || importingMap) return;
+    // The import failed: there is nothing to play.
+    if (!hasProject) {
+      setSharedPlaytest(null);
+      return;
+    }
+    const target = difficulties.find((d) => d.name === sharedPlaytest) ?? null;
+    if (target && target.id !== active.id) {
+      setActiveId(target.id);
+      return;
+    }
+    if (!audioFile || !(audio.duration > 0)) return;
+    setSharedPlaytest(null);
+    startPlaytest(0);
+  }, [sharedPlaytest, importingMap, hasProject, difficulties, active.id, audioFile, audio.duration, startPlaytest]);
 
   /** Opens a saved project, from this browser's projects or the recovery store. */
   const applySavedProject = useCallback(
@@ -3599,6 +3618,7 @@ export default function App() {
                 slug={sharedSlug}
                 onOpen={openSharedMap}
                 cascadeTag={appSettings.addCascadeTag}
+                hitsounds={appSettings.hitsoundsEnabled}
               />
             ) : (
               <OpenPlayerContext.Provider value={featureFlags.social ? playerActions : null}>
@@ -5115,7 +5135,11 @@ export default function App() {
           canPublish={
             !!authUser && (!cloudOwnerId || cloudOwnerId === authUser.id)
           }
-          publicUrl={publicMapUrl}
+          publicLink={
+            publicMap
+              ? { url: sharedMapUrl(publicMap.slug), updatedAt: publicMap.updatedAt }
+              : null
+          }
           onPublish={publishCurrentMap}
         />
       )}
