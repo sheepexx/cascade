@@ -72,9 +72,11 @@ export function useCloudProject({
 }: {
   activeId: string;
   assetAttemptsRef: MutableRefObject<Map<string, number>>;
+  /** The songs some difficulty uses (useFilesInUse): a cloud save holds only these. */
   audioFiles: Record<string, LoadedFile>;
   authUser: AuthUser | null;
   authUserRef: MutableRefObject<AuthUser | null>;
+  /** The backgrounds some difficulty uses. */
   bgFiles: Record<string, LoadedFile>;
   bgScope: BackgroundScope;
   cloudProjectId: string | null;

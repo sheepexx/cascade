@@ -94,10 +94,12 @@ export function useCollabSession({
   activeId: string;
   activeIdRef: MutableRefObject<string>;
   audioDuration: number;
+  /** The songs some difficulty uses (useFilesInUse): only these are published. */
   audioFiles: Record<string, LoadedFile>;
   authUser: AuthUser | null;
   authUserRef: MutableRefObject<AuthUser | null>;
   backupRecovery: (reason: BackupReason) => Promise<boolean>;
+  /** The backgrounds some difficulty uses. */
   bgFiles: Record<string, LoadedFile>;
   bgScope: BackgroundScope;
   cloudOwnerId: string | null;

@@ -53,6 +53,7 @@ export function CommentsSidebar({
   ownerId,
   onCommentsChange,
   onUnreadCountChange,
+  onOpenCountChange,
 }: {
   open: boolean;
   onClose: () => void;
@@ -66,6 +67,8 @@ export function CommentsSidebar({
   ownerId: string | null;
   onCommentsChange?: (comments: Comment[]) => void;
   onUnreadCountChange?: (count: number) => void;
+  /** Threads not marked resolved yet, on every difficulty. */
+  onOpenCountChange?: (count: number) => void;
 }) {
   const t = useT();
   const [comments, setComments] = useState<Comment[]>([]);
@@ -138,6 +141,14 @@ export function CommentsSidebar({
   useEffect(() => {
     onUnreadCountChange?.(unreadIds.size);
   }, [onUnreadCountChange, unreadIds]);
+
+  const openCount = useMemo(
+    () => comments.filter((c) => !c.parent_id && !c.resolved).length,
+    [comments],
+  );
+  useEffect(() => {
+    onOpenCountChange?.(openCount);
+  }, [onOpenCountChange, openCount]);
 
   useEffect(() => {
     if (!open || !unreadIds.size || !comments.length) return;

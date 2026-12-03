@@ -11,6 +11,8 @@ import {
 } from "../ui/Controls";
 import { MusicNoteIcon } from "../ui/Icons";
 import { BatchApplyPanel } from "./BatchApplyPanel";
+import { MapFilesList } from "./MapFilesList";
+import type { SampleFile } from "../../lib/mapSamples";
 import { useT, type Translate } from "../../lib/i18n";
 
 type Props = {
@@ -30,6 +32,14 @@ type Props = {
   onVideoFile: (f: File) => void;
   onClearVideo: () => void;
   onVideoOffsetMs: (ms: number) => void;
+  /** Every song, background and hitsound sample the map holds. */
+  files?: {
+    audio: Record<string, LoadedFile>;
+    backgrounds: Record<string, LoadedFile>;
+    samples: Record<string, SampleFile>;
+  };
+  onUseSong?: (name: string) => void;
+  onRemoveFile?: (kind: "audio" | "bg", name: string) => void;
   onImportOsz: (f: File) => void;
   onImportOsuDiff?: (f: File) => void;
   onImportSm?: (f: File) => void;
@@ -69,6 +79,9 @@ export function SettingsModal({
   onVideoFile,
   onClearVideo,
   onVideoOffsetMs,
+  files,
+  onUseSong,
+  onRemoveFile,
   onImportOsz,
   onImportOsuDiff,
   onImportSm,
@@ -510,6 +523,18 @@ export function SettingsModal({
                 </p>
               )}
             </AssetTile>
+
+            {files && difficulties && (
+              <MapFilesList
+                audio={files.audio}
+                backgrounds={files.backgrounds}
+                samples={files.samples}
+                difficulties={difficulties}
+                activeDiff={activeDiff}
+                onUseSong={readOnly ? undefined : onUseSong}
+                onRemove={readOnly ? undefined : onRemoveFile}
+              />
+            )}
           </div>
         )}
 

@@ -1,6 +1,8 @@
 import { getSupabase } from "./supabase";
 import { assertChartDocument } from "./chartValidation";
 import { t } from "./i18n/core";
+import { CLOUD_PROJECT_BYTE_LIMIT, namesInUse } from "./filesInUse";
+import { formatBytes } from "./progress";
 import {
   createProjectAssetUrls,
   deleteProjectAsset,
@@ -67,7 +69,6 @@ export type CloudProjectSummary = {
   updated_at: string;
 };
 
-const PROJECT_BYTE_LIMIT = 60 * 1024 * 1024;
 
 type SaveParams = {
   ownerId: string;
@@ -144,10 +145,18 @@ async function saveProjectCloudOnce(params: SaveParams): Promise<SavedCloudProje
     ...sampleFiles.map((a) => ({ ...a, kind: "sample" as const })),
   ];
   const totalBytes = assets.reduce((sum, a) => sum + a.blob.size, 0);
-  if (totalBytes > PROJECT_BYTE_LIMIT) {
+  if (totalBytes > CLOUD_PROJECT_BYTE_LIMIT) {
+    const largest = [...assets]
+      .sort((a, b) => b.blob.size - a.blob.size)
+      .slice(0, 3)
+      .map((a) => `${a.name} (${formatBytes(a.blob.size)})`)
+      .join(", ");
     throw new Error(
-      `Project assets are ${(totalBytes / 1048576).toFixed(0)} MB, over the ` +
-        `${PROJECT_BYTE_LIMIT / 1048576} MB limit.`,
+      t("cloud.assetsTooLarge", {
+        size: formatBytes(totalBytes),
+        max: CLOUD_PROJECT_BYTE_LIMIT / 1048576,
+        files: largest,
+      }),
     );
   }
 
@@ -526,6 +535,27 @@ export type LoadedCloudProject = {
   samples: CloudAsset[];
 };
 
+type AssetRow = { kind: unknown; filename: unknown; storage_path: unknown };
+
+/**
+ * The asset rows worth downloading: every sample, and the songs and
+ * backgrounds some difficulty uses. A live session uploads each file on its
+ * own, so a song replaced there stays in the cloud until the next full save
+ * drops it; it isn't fetched in the meantime.
+ */
+export function assetsInUse<T extends AssetRow>(data: CloudProjectData, rows: T[]): T[] {
+  const named = (kind: CloudAssetKind) =>
+    Object.fromEntries(rows.filter((r) => r.kind === kind).map((r) => [String(r.filename), true]));
+  const used = namesInUse(data.difficulties, { audio: named("audio"), bg: named("bg"), video: {} });
+  return rows.filter((r) =>
+    r.kind === "audio"
+      ? used.audio.has(String(r.filename))
+      : r.kind === "bg"
+        ? used.bg.has(String(r.filename))
+        : true,
+  );
+}
+
 export async function loadProjectCloud(id: string): Promise<LoadedCloudProject> {
   const supabase = await getSupabase();
   let project: { id: unknown; owner: unknown; data: unknown; revision?: unknown };
@@ -544,6 +574,7 @@ export async function loadProjectCloud(id: string): Promise<LoadedCloudProject> 
     project = legacy.data;
   }
 
+  const data = checkedCloudProjectData(project.data);
   const { data: assets, error: aErr } = await supabase
     .from("project_assets")
     .select("kind,filename,storage_path")
@@ -553,7 +584,7 @@ export async function loadProjectCloud(id: string): Promise<LoadedCloudProject> 
   const audio: CloudAsset[] = [];
   const bg: CloudAsset[] = [];
   const samples: CloudAsset[] = [];
-  const rows = assets ?? [];
+  const rows = assetsInUse(data, assets ?? []);
   let nextAsset = 0;
   await Promise.all(
     Array.from({ length: Math.min(4, rows.length) }, async () => {
@@ -575,7 +606,7 @@ export async function loadProjectCloud(id: string): Promise<LoadedCloudProject> 
     id: project.id as string,
     owner: project.owner as string,
     revision: project.revision == null ? null : Number(project.revision),
-    data: checkedCloudProjectData(project.data),
+    data,
     audio,
     bg,
     samples,

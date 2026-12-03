@@ -45,6 +45,7 @@ export function useLocalSave({
 }: {
   activeId: string;
   appSettings: AppSettings;
+  /** The songs some difficulty uses (useFilesInUse): a local save holds only these. */
   audioFiles: Record<string, LoadedFile>;
   bgFiles: Record<string, LoadedFile>;
   bgScope: BackgroundScope;

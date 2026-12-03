@@ -15,6 +15,10 @@ export const HEADER_ICON_BUTTON =
  *  It pops in when it appears (index.css, .badge-pop). */
 export const HEADER_BADGE =
   "badge-pop absolute right-0 top-0 grid h-[15px] min-w-[15px] place-items-center rounded-full bg-accent px-[3px] text-[9px] font-bold leading-none text-white ring-2 ring-ink-900";
+/** A count that is waiting rather than new, such as open comment threads
+ *  already read. */
+export const HEADER_BADGE_QUIET =
+  "badge-pop absolute right-0 top-0 grid h-[15px] min-w-[15px] place-items-center rounded-full bg-ink-400 px-[3px] text-[9px] font-bold leading-none text-slate-100 ring-2 ring-ink-900";
 
 /** The number on a header badge, rolling as it changes; past `cap` it
  *  reads "9+" or "99+". */

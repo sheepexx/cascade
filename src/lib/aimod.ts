@@ -9,6 +9,7 @@ import { checkRankingCriteria, difficultyTier, type Tier } from "./rankingCriter
 import { t } from "./i18n/core";
 import type { AiModFileFacts } from "./aimodFiles";
 import type { SampleFile } from "./mapSamples";
+import { songsInUse } from "./filesInUse";
 
 export {
   AIMOD_SNAP_DIVISORS,
@@ -366,7 +367,10 @@ export function runAiMod({
 
   // --- Mapset: what reading the files turned up ---
   if (files) {
-    for (const [name, file] of Object.entries(audioFiles)) {
+    // Only songs a difficulty plays: one that was replaced, or whose
+    // difficulties were deleted, isn't exported, so it isn't checked.
+    for (const name of songsInUse(difficulties, audioFiles)) {
+      const file = audioFiles[name];
       const facts = files.audio[name];
       if (!facts || facts.blob !== file.blob) continue;
       if (facts.bytes === 0) {

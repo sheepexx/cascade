@@ -23,6 +23,7 @@ import { buildPaletteCommands } from "./app/paletteCommands";
 import { useEditorHotkeys } from "./app/useEditorHotkeys";
 import { useCloudProject } from "./app/useCloudProject";
 import { useLocalSave } from "./app/useLocalSave";
+import { useFilesInUse } from "./app/useFilesInUse";
 import { useRecoveryActions } from "./app/useRecoveryActions";
 import { useProjectLoading } from "./app/useProjectLoading";
 import { useMapExport } from "./app/useMapExport";
@@ -322,6 +323,11 @@ export default function App() {
   const [audioFiles, setAudioFiles] = useState<Record<string, LoadedFile>>({});
   const [bgFiles, setBgFiles] = useState<Record<string, LoadedFile>>({});
   const [videoFiles, setVideoFiles] = useState<Record<string, LoadedFile>>({});
+  // What saves, uploads and AiMod see: a song, background or video no
+  // difficulty uses any more stays above for undo but goes no further.
+  const inUse = useFilesInUse(difficulties, audioFiles, bgFiles, videoFiles);
+  const inUseRef = useRef(inUse);
+  inUseRef.current = inUse;
   // The mapset's own hitsound samples, from an .osz; they play in place of
   // the skin's where osu! would.
   const [sampleFiles, setSampleFiles] = useState<Record<string, SampleFile>>({});
@@ -529,6 +535,7 @@ export default function App() {
   const [myRole, setMyRole] = useState<AccessRole>(null);
   const [commentsOpen, setCommentsOpen] = useState(false);
   const [commentUnreadCount, setCommentUnreadCount] = useState(0);
+  const [commentOpenCount, setCommentOpenCount] = useState(0);
   const [bookmarkLoop, setBookmarkLoop] = useState<BookmarkLoopState | null>(
     null,
   );
@@ -706,12 +713,12 @@ export default function App() {
   );
   const recoveryMedia = useMemo<RecoveryMedia>(
     () => ({
-      audioFiles: Object.values(audioFiles).map(({ name, blob }) => ({ name, blob })),
-      backgroundFiles: Object.values(bgFiles).map(({ name, blob }) => ({ name, blob })),
-      videoFiles: Object.values(videoFiles).map(({ name, blob }) => ({ name, blob })),
+      audioFiles: Object.values(inUse.audio).map(({ name, blob }) => ({ name, blob })),
+      backgroundFiles: Object.values(inUse.bg).map(({ name, blob }) => ({ name, blob })),
+      videoFiles: Object.values(inUse.video).map(({ name, blob }) => ({ name, blob })),
       sampleFiles: Object.values(sampleFiles),
     }),
-    [audioFiles, bgFiles, videoFiles, sampleFiles],
+    [inUse, sampleFiles],
   );
   const {
     noteEdit: noteRecoveryEdit,
@@ -890,11 +897,11 @@ export default function App() {
     activeId,
     activeIdRef,
     audioDuration,
-    audioFiles,
+    audioFiles: inUse.audio,
     authUser,
     authUserRef,
     backupRecovery,
-    bgFiles,
+    bgFiles: inUse.bg,
     bgScope,
     cloudOwnerId,
     cloudProjectId,
@@ -1321,6 +1328,33 @@ export default function App() {
     },
     [activeId, markStructural, announceAssetChange],
   );
+
+  // A song already in the map, put on the open difficulty from Map Settings.
+  const onUseSong = useCallback(
+    (name: string) => {
+      if (!canEditRef.current || !audioFilesRef.current[name]) return;
+      markStructural();
+      announceAssetChange("changed the audio");
+      setDifficulties((prev) =>
+        prev.map((d) => (d.id === activeId ? { ...d, audioFilename: name } : d)),
+      );
+    },
+    [activeId, markStructural, announceAssetChange, canEditRef],
+  );
+
+  // Only a file no difficulty uses can go: it was never going to be saved.
+  const onRemoveFile = useCallback((kind: "audio" | "bg", name: string) => {
+    const used = kind === "audio" ? inUseRef.current.audio : inUseRef.current.bg;
+    if (used[name]) return;
+    const setFiles = kind === "audio" ? setAudioFiles : setBgFiles;
+    setFiles((prev) => {
+      if (!prev[name]) return prev;
+      const next = { ...prev };
+      URL.revokeObjectURL(next[name].url);
+      delete next[name];
+      return next;
+    });
+  }, []);
 
   const onBackgroundFile = useCallback((file: File) => {
     setProjectStarted(true);
@@ -1848,7 +1882,7 @@ export default function App() {
     let cancelled = false;
     import("./lib/aimodFiles")
       .then(({ collectAiModFileFacts }) =>
-        collectAiModFileFacts(audioFiles, bgFiles, sampleFiles),
+        collectAiModFileFacts(inUse.audio, inUse.bg, sampleFiles),
       )
       .then((facts) => {
         if (!cancelled) setAiModFiles(facts);
@@ -1857,7 +1891,7 @@ export default function App() {
     return () => {
       cancelled = true;
     };
-  }, [modal, audioFiles, bgFiles, sampleFiles]);
+  }, [modal, inUse.audio, inUse.bg, sampleFiles]);
 
   // Fresh file facts re-run the check, and so does a swapped file: until its
   // facts are read the check skips it, so a resolved issue leaves at once.
@@ -1882,8 +1916,8 @@ export default function App() {
       void Promise.all([import("./lib/aimodFiles"), import("./lib/aimod")])
         .then(async ([{ collectAiModFileFacts }, { runAiMod }]) => {
           const files = await collectAiModFileFacts(
-            audioFilesRef.current,
-            bgFilesRef.current,
+            inUseRef.current.audio,
+            inUseRef.current.bg,
             sampleFilesRef.current,
           );
           if (cancelled) return;
@@ -2790,8 +2824,8 @@ export default function App() {
   } = useLocalSave({
     activeId,
     appSettings,
-    audioFiles,
-    bgFiles,
+    audioFiles: inUse.audio,
+    bgFiles: inUse.bg,
     bgScope,
     canEdit,
     difficulties,
@@ -2803,7 +2837,7 @@ export default function App() {
     sampleFiles,
     skin,
     timingPoints,
-    videoFiles,
+    videoFiles: inUse.video,
     view,
   });
   const {
@@ -2816,10 +2850,10 @@ export default function App() {
   } = useCloudProject({
     activeId,
     assetAttemptsRef,
-    audioFiles,
+    audioFiles: inUse.audio,
     authUser,
     authUserRef,
-    bgFiles,
+    bgFiles: inUse.bg,
     bgScope,
     cloudProjectId,
     cloudSync,
@@ -3253,6 +3287,7 @@ export default function App() {
         cloudSaveStatus={cloudSaveStatus}
         collab={collab}
         commentUnreadCount={commentUnreadCount}
+        commentOpenCount={commentOpenCount}
         dismissInboxNotification={dismissInboxNotification}
         exporting={exporting}
         featureFlags={featureFlags}
@@ -3794,6 +3829,7 @@ export default function App() {
                   )
                 }
                 onUnreadCountChange={setCommentUnreadCount}
+                onOpenCountChange={setCommentOpenCount}
               />
             )}
             </>}
@@ -4310,6 +4346,9 @@ export default function App() {
           onVideoFile={onVideoFile}
           onClearVideo={onClearVideo}
           onVideoOffsetMs={onVideoOffsetMs}
+          files={{ audio: audioFiles, backgrounds: bgFiles, samples: sampleFiles }}
+          onUseSong={onUseSong}
+          onRemoveFile={onRemoveFile}
           onImportOsz={(f) => void importArchive(f)}
           onImportOsuDiff={(f) => void openOsuFiles([f])}
           onImportSm={requestImportSm}

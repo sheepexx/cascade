@@ -4,6 +4,7 @@ import { DesktopDownloadLink } from "../components/DesktopDownloadLink";
 import {
   BadgeCount,
   HEADER_BADGE,
+  HEADER_BADGE_QUIET,
   HEADER_ICON_BUTTON,
   IconButton,
   MenuButton,
@@ -65,6 +66,7 @@ export function AppHeader({
   cloudSaveStatus,
   collab,
   commentUnreadCount,
+  commentOpenCount,
   dismissInboxNotification,
   exporting,
   featureFlags,
@@ -137,6 +139,8 @@ export function AppHeader({
   cloudSaveStatus: "error" | "saving" | "saved" | null;
   collab: { status: CollabStatus; peers: PresencePeer[] };
   commentUnreadCount: number;
+  /** Comment threads not resolved yet: the badge stays while any are open. */
+  commentOpenCount: number;
   dismissInboxNotification: (id: string) => void;
   exporting: boolean;
   featureFlags: FeatureFlags;
@@ -602,15 +606,21 @@ export function AppHeader({
               <IconButton
                 onClick={() => setCommentsOpen((v) => !v)}
                 title={
-                  commentUnreadCount
-                    ? t("nav.commentsUnread", { count: commentUnreadCount })
-                    : t("nav.comments")
+                  commentOpenCount && commentUnreadCount
+                    ? t("nav.commentsOpenUnread", { count: commentOpenCount, unread: commentUnreadCount })
+                    : commentOpenCount
+                      ? t("nav.commentsOpen", { count: commentOpenCount })
+                      : commentUnreadCount
+                        ? t("nav.commentsUnread", { count: commentUnreadCount })
+                        : t("nav.comments")
                 }
               >
                 <CommentIcon className="h-4 w-4" />
-                {commentUnreadCount > 0 && (
-                  <span className={HEADER_BADGE}>
-                    <BadgeCount count={commentUnreadCount} cap={9} />
+                {/* Open threads, in the accent while any comment is unread
+                    and quieter once all have been seen. */}
+                {(commentOpenCount || commentUnreadCount) > 0 && (
+                  <span className={commentUnreadCount ? HEADER_BADGE : HEADER_BADGE_QUIET}>
+                    <BadgeCount count={commentOpenCount || commentUnreadCount} cap={9} />
                   </span>
                 )}
               </IconButton>
