@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { Fragment, useEffect, useMemo, useState } from "react";
 import { splitTimestamps } from "../../lib/discussions";
 import type { OsuTimestamp } from "../../lib/osuTimestamp";
 import { useLocale } from "../../lib/i18n";
@@ -25,9 +25,9 @@ export function PostText({
             key={i}
             type="button"
             onClick={() => onTimestamp(part.stamp!)}
-            className="rounded font-mono text-[12px] text-accent underline-offset-2 hover:underline focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-accent/60"
+            className="rounded text-left font-mono text-[12px] text-accent underline-offset-2 [overflow-wrap:anywhere] hover:underline focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-accent/60"
           >
-            {part.text}
+            {breakAfterCommas(part.text)}
           </button>
         ) : (
           <span key={i}>{part.text}</span>
@@ -35,6 +35,24 @@ export function PostText({
       )}
     </p>
   );
+}
+
+/**
+ * A timestamp naming many notes, like (83604|2,83679|3,...), has nowhere a
+ * line may break, so it would push the panel wider than the screen. It wraps
+ * after each comma instead.
+ */
+function breakAfterCommas(text: string) {
+  return text.split(",").map((piece, i) => (
+    <Fragment key={i}>
+      {i > 0 && (
+        <>
+          ,<wbr />
+        </>
+      )}
+      {piece}
+    </Fragment>
+  ));
 }
 
 const STEPS: [Intl.RelativeTimeFormatUnit, number][] = [

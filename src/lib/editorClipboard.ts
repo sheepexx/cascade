@@ -4,6 +4,7 @@ import { patternToNotes, type PatternNote } from "./patterns";
 import { uniqueDifficultyName } from "./rateChange";
 import { snapTime } from "./timing";
 import { t } from "./i18n/core";
+import { inOwnKeyScope } from "./keyScope";
 
 export const NOTE_CLIP_DRAG_TYPE = "application/x-cascade-note-clip";
 
@@ -30,7 +31,7 @@ export function positionPatternForDrop(
 
 export function isClipboardTextTarget(target: EventTarget | null): boolean {
   const element = target as HTMLElement | null;
-  if (element?.isContentEditable) return true;
+  if (element?.isContentEditable || inOwnKeyScope(target)) return true;
   if (element?.tagName === "TEXTAREA" || element?.tagName === "SELECT") return true;
   if (element?.tagName !== "INPUT") return false;
   return ![

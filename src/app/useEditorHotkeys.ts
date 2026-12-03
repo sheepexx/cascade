@@ -377,14 +377,7 @@ export function useEditorHotkeys({
         void saveRef.current();
         return;
       }
-      const t = e.target as HTMLElement | null;
-      const tag = t?.tagName;
-      const typing =
-        tag === "INPUT" ||
-        tag === "TEXTAREA" ||
-        tag === "SELECT" ||
-        t?.isContentEditable;
-      if (typing) return;
+      if (isTypingTarget(e.target)) return;
       if (key === "z") {
         e.preventDefault();
         if (e.shiftKey) redoRef.current();

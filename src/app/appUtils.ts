@@ -1,5 +1,6 @@
 import type { LoadedFile } from "../types";
 import { snapshotBlob } from "../lib/blobSnapshot";
+import { inOwnKeyScope } from "../lib/keyScope";
 
 export function decodeJwtClaims(
   token: string,
@@ -45,7 +46,8 @@ export function isTypingTarget(target: EventTarget | null): boolean {
     tag === "INPUT" ||
     tag === "TEXTAREA" ||
     tag === "SELECT" ||
-    !!el?.isContentEditable
+    !!el?.isContentEditable ||
+    inOwnKeyScope(target)
   );
 }
 

@@ -17,6 +17,7 @@ import {
   type PostKind,
   type Thread,
 } from "../../lib/discussions";
+import { OWN_KEYS_ATTR } from "../../lib/keyScope";
 import { formatOsuClock, type OsuTimestamp } from "../../lib/osuTimestamp";
 import { useT, type MessageKey } from "../../lib/i18n";
 import type { CommentAuthor, ProjectComments } from "../../app/useProjectComments";
@@ -176,7 +177,13 @@ export function CommentsPanel({
       canModerate,
       unreadIds: data.unreadIds,
       actions: { reply: data.reply, vote: data.vote, setResolved: data.setResolved, edit: data.edit, remove: data.remove },
-      onTimestamp,
+      // A timestamp hands focus back to the editor, so Space then plays
+      // from where it jumped.
+      onTimestamp: (stamp) => {
+        const focused = document.activeElement;
+        if (focused instanceof HTMLElement) focused.blur();
+        onTimestamp(stamp);
+      },
       onOpenThread: setToOpen,
       difficultyName,
     }),
@@ -199,7 +206,15 @@ export function CommentsPanel({
   });
 
   return (
-    <aside className="flex h-full min-h-0 w-full flex-col bg-ink-900" aria-label={t("nav.comments")}>
+    // Focusable and marked as keeping its keys, so a click anywhere in the
+    // panel moves focus here and Space, Delete or Ctrl+C no longer reach the
+    // editor behind it.
+    <aside
+      tabIndex={-1}
+      {...{ [OWN_KEYS_ATTR]: "" }}
+      className="flex h-full min-h-0 w-full flex-col bg-ink-900 outline-none"
+      aria-label={t("nav.comments")}
+    >
       <header className="shrink-0 px-3 pt-2.5">
         <div className="flex items-center gap-2">
           <h2 className="text-xs font-semibold text-slate-300">{t("nav.comments")}</h2>
@@ -279,7 +294,7 @@ export function CommentsPanel({
             </div>
           )}
 
-          <div ref={listRef} className="flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto px-3 pb-3 [scrollbar-width:thin]">
+          <div ref={listRef} className="flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto overflow-x-hidden px-3 pb-3 [scrollbar-width:thin]">
             {!data.loaded && !data.error ? (
               <SkeletonRows count={3} lines={3} action={false} label={t("comments.loading")} />
             ) : shown.length === 0 ? (

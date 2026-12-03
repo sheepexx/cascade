@@ -372,35 +372,44 @@ export const CommentThread = memo(function CommentThread({
         highlighted ? "bg-accent/[0.08] ring-2 ring-accent/70" : root.resolved ? "ring-white/[0.04]" : "ring-white/[0.07]"
       }`}
     >
-      <header className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-1">
-        <button
-          type="button"
-          onClick={() => setExpanded((v) => !v)}
-          aria-expanded={expanded}
-          className={`flex shrink-0 items-center gap-1 rounded px-1.5 py-0.5 text-[11px] font-semibold ${style.soft} ${style.text}`}
-          title={expanded ? t("comments.collapse") : t("comments.expand")}
-        >
-          <KindIcon kind={kind} />
-          {t(KIND_LABEL[kind])}
-        </button>
-        {stamp && (
+      {/* The votes keep their corner; only the chips beside them wrap, so a
+          vote count appearing never pushes the buttons onto a line of their own. */}
+      <header className="flex min-w-0 items-start gap-1.5">
+        <div className="flex min-h-6 min-w-0 flex-1 flex-wrap items-center gap-x-1.5 gap-y-1">
           <button
             type="button"
-            onClick={() => ctx.onTimestamp(stamp)}
-            title={t("comments.jumpTo")}
-            className="shrink-0 rounded px-1 py-0.5 font-mono text-[11px] text-accent transition hover:bg-accent/10"
+            onClick={() => setExpanded((v) => !v)}
+            aria-expanded={expanded}
+            className={`flex shrink-0 items-center gap-1 rounded px-1.5 py-0.5 text-[11px] font-semibold ${style.soft} ${style.text}`}
+            title={expanded ? t("comments.collapse") : t("comments.expand")}
           >
-            {formatOsuClock(stamp.time)}
+            <KindIcon kind={kind} />
+            {t(KIND_LABEL[kind])}
           </button>
-        )}
-        {root.resolved && resolvable && (
-          <span className={`flex shrink-0 items-center gap-0.5 text-[11px] font-semibold ${RESOLVED_STYLE.text}`}>
-            <KindIcon kind="resolved" className="h-3 w-3" />
-            {t("comments.resolved")}
-          </span>
-        )}
-        {unread && <NewTag />}
-        <span className="ml-auto" />
+          {stamp && (
+            <button
+              type="button"
+              onClick={() => ctx.onTimestamp(stamp)}
+              title={t("comments.jumpTo")}
+              className="shrink-0 rounded px-1 py-0.5 font-mono text-[11px] text-accent transition hover:bg-accent/10"
+            >
+              {formatOsuClock(stamp.time)}
+            </button>
+          )}
+          {root.resolved && resolvable && (
+            // Just the tinted check: with the word as well, a narrow panel
+            // has no room left for the votes once a count shows.
+            <span
+              role="img"
+              aria-label={t("comments.resolved")}
+              title={t("comments.resolved")}
+              className={`grid h-5 w-5 shrink-0 place-items-center rounded ${RESOLVED_STYLE.text}`}
+            >
+              <KindIcon kind="resolved" className="h-3.5 w-3.5" />
+            </span>
+          )}
+          {unread && <NewTag />}
+        </div>
         <Votes id={root.id} votes={votes} own={mine} onVote={ctx.actions.vote} />
       </header>
 

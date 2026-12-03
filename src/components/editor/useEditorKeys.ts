@@ -3,6 +3,7 @@ import type { Dispatch, MutableRefObject, SetStateAction } from "react";
 import { dialogIsOpen } from "../../hooks/useDialog";
 import { isClipboardTextTarget } from "../../lib/editorClipboard";
 import { DEFAULT_EDITOR_KEYBINDS, matchesBind } from "../../lib/editorKeybinds";
+import { inOwnKeyScope } from "../../lib/keyScope";
 import {
   type PlacementTool,
   togglePlacementTool,
@@ -103,7 +104,8 @@ export function useEditorKeys({
         tag === "INPUT" ||
         tag === "TEXTAREA" ||
         tag === "SELECT" ||
-        !!t?.isContentEditable
+        !!t?.isContentEditable ||
+        inOwnKeyScope(target)
       );
     };
     const onKeyDown = (e: KeyboardEvent) => {
