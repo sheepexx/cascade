@@ -19,6 +19,7 @@ import type { BackupReason } from "../../../../src/lib/recovery";
 import {
   DEFAULT_SONG_META,
   DEFAULT_VIEW,
+  makeDifficulty,
   normalizeTimingPoints,
   type BackgroundScope,
   type Difficulty,
@@ -192,6 +193,7 @@ function CollabHarness({ user }: { user: AuthUser }) {
 
   const cloud = useCloudProject({
     activeId,
+    announceCloudSave: session.announceCloudSave,
     assetAttemptsRef: session.assetAttemptsRef,
     audioFiles,
     authUser: user,
@@ -201,6 +203,7 @@ function CollabHarness({ user }: { user: AuthUser }) {
     cloudProjectId,
     cloudSync: session.cloudSync,
     difficulties,
+    flushPendingCloudSave: session.flushPendingCloudSave,
     localEditVersionRef: session.localEditVersionRef,
     localProjectId,
     markRecoverySaved,
@@ -228,6 +231,8 @@ function CollabHarness({ user }: { user: AuthUser }) {
 
   const latest = useRef({ session, history, cloud });
   latest.current = { session, history, cloud };
+  const replaceRef = useRef(replaceProject);
+  replaceRef.current = replaceProject;
 
   const projectToOpen = params.get("project");
   useEffect(() => {
@@ -285,6 +290,14 @@ function CollabHarness({ user }: { user: AuthUser }) {
       redo: () => latest.current.history.redo(),
       save: () => latest.current.cloud.handleCloudSave(),
       sendRawOp: (op: CollabOp) => latest.current.session.collabRef.current?.sendOp(op as never),
+      openProject: (id: string) => latest.current.cloud.loadCloudProject(id),
+      closeProject: () =>
+        replaceRef.current({
+          meta: { title: "Local", artist: "", creator: "" },
+          timingPoints: [],
+          difficulties: [{ ...makeDifficulty("Local", 4), id: "local" }],
+          localProjectId: "harness-local",
+        }),
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [cloudError, notice, peerNotice, myRole]);

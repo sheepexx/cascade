@@ -44,6 +44,52 @@ export type CommentVote = {
   created_at: string;
 };
 
+/**
+ * One change to a map's posts or votes, as Realtime reports it. A change it
+ * can't read is reported as null, and the lists load again instead.
+ */
+export type DiscussionChange =
+  | { table: "comments"; type: "upsert"; row: Comment }
+  | { table: "comments"; type: "delete"; id: string }
+  | { table: "comment_votes"; type: "upsert"; row: CommentVote }
+  | { table: "comment_votes"; type: "delete"; commentId: string; userId: string };
+
+const byCreated = <T extends { created_at: string }>(a: T, b: T) =>
+  a.created_at < b.created_at ? -1 : a.created_at > b.created_at ? 1 : 0;
+
+/** The posts with one change applied, oldest first as they load. */
+export function applyCommentChange(comments: Comment[], change: DiscussionChange): Comment[] {
+  if (change.table !== "comments") return comments;
+  if (change.type === "delete") {
+    return comments.some((c) => c.id === change.id)
+      ? comments.filter((c) => c.id !== change.id)
+      : comments;
+  }
+  const index = comments.findIndex((c) => c.id === change.row.id);
+  if (index < 0) return [...comments, change.row].sort(byCreated);
+  const next = comments.slice();
+  next[index] = { ...comments[index], ...change.row };
+  return next;
+}
+
+/** The votes with one change applied. */
+export function applyVoteChange(votes: CommentVote[], change: DiscussionChange): CommentVote[] {
+  if (change.table !== "comment_votes") return votes;
+  const matches = (v: CommentVote, commentId: string, userId: string) =>
+    v.comment_id === commentId && v.user_id === userId;
+  if (change.type === "delete") {
+    return votes.some((v) => matches(v, change.commentId, change.userId))
+      ? votes.filter((v) => !matches(v, change.commentId, change.userId))
+      : votes;
+  }
+  const { row } = change;
+  const index = votes.findIndex((v) => matches(v, row.comment_id, row.user_id));
+  if (index < 0) return [...votes, row];
+  const next = votes.slice();
+  next[index] = { ...votes[index], ...row };
+  return next;
+}
+
 export const CHANNELS = ["timeline", "general", "all", "reviews"] as const;
 /**
  * timeline: timestamped posts on the active difficulty; general: the active

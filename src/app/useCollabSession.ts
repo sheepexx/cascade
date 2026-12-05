@@ -1,18 +1,26 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { Dispatch, MutableRefObject, SetStateAction } from "react";
-import { useCollab } from "../hooks/useCollab";
+import { announceSave, useCollab } from "../hooks/useCollab";
 import type { AssetChange, ProjectSyncChange } from "../hooks/useCollab";
 import type { AudioSeekTransition } from "../lib/audioSeek";
 import type { AuthUser } from "../lib/auth";
 import {
+  fetchProjectRevision,
   loadProjectAssets,
   loadProjectChartCloud,
   publishProjectAsset,
   saveProjectDataCloud,
+  type CloudSyncStamp,
 } from "../lib/cloud";
 import { InvalidChartDataError } from "../lib/chartValidation";
 import { mergeDifficulties, mergeMeta, mergeTimingPoints } from "../lib/chartMerge";
-import { CloudSync, normalizedChart, type CloudSyncHost } from "../lib/cloudSync";
+import {
+  CloudSync,
+  normalizedChart,
+  saveCapturedCopy,
+  type CapturedCopy,
+  type CloudSyncHost,
+} from "../lib/cloudSync";
 import { recordFeedbackUse } from "../lib/feedbackInvite";
 import type { BackupReason } from "../lib/recovery";
 import type { AccessRole } from "../lib/collab";
@@ -33,6 +41,28 @@ import type { PlaytestRuntimeState } from "./usePlaytest";
 
 /** How often a trim or fade drag reaches collaborators while it moves. */
 const TRIM_BROADCAST_MS = 90;
+/**
+ * A live session saves the whole chart once editing pauses this long.
+ * Collaborators see every edit at once through the op broadcasts; the save
+ * is the durable copy, so it needn't follow each click.
+ */
+const SAVE_IDLE_MS = 1_500;
+/** Editing without a pause still saves at least this often. */
+const SAVE_MAX_WAIT_MS = 6_000;
+
+/** A save still waiting, with the map's state as of its last change. */
+type PendingCloudSave = {
+  pid: string;
+  captured: CapturedCopy;
+  recoveryProject: string;
+  recoveryToken: number;
+};
+
+/** The newest snapshot of a cloud map, with its timing points filled in. */
+async function loadNormalizedChart(pid: string) {
+  const snapshot = await loadProjectChartCloud(pid);
+  return { ...snapshot, data: { ...snapshot.data, ...normalizedChart(snapshot.data) } };
+}
 
 /**
  * The edit pipeline and, for a cloud map, the live session around it.
@@ -179,9 +209,12 @@ export function useCollabSession({
     recordFeedbackUse();
   }, [noteRecoveryEdit]);
 
+  // Keyed on the account's id: a refreshed session is the same person and
+  // mustn't leave and rejoin the channel.
+  const authUserId = authUser?.id ?? null;
   useEffect(() => {
-    if (!cloudProjectId || !authUser) return;
-    if (cloudOwnerId === authUser.id) {
+    if (!cloudProjectId || !authUserId) return;
+    if (cloudOwnerId === authUserId) {
       setMyRole("owner");
       return;
     }
@@ -197,14 +230,14 @@ export function useCollabSession({
             filter: `project_id=eq.${cloudProjectId}`,
           },
           () => {
-            myAccess(cloudProjectId, authUser.id)
+            myAccess(cloudProjectId, authUserId)
               .then(setMyRole)
               .catch(() => {});
           },
         )
         .subscribe(),
     );
-  }, [cloudProjectId, cloudOwnerId, authUser, setMyRole]);
+  }, [cloudProjectId, cloudOwnerId, authUserId, setMyRole]);
 
   const showPeerNotice = useCallback((text: string, avatar: string | null) => {
     setPeerNotice({ key: Date.now(), text, avatar });
@@ -263,12 +296,19 @@ export function useCollabSession({
         setCloudError(tRef.current("cloud.mergedConflicts", { count: conflicts }));
       },
     };
-    cloudSyncRef.current = new CloudSync(host, async () => {
-      const pid = cloudProjectIdRef.current;
-      if (!pid) throw new Error("no cloud project is open");
-      const snapshot = await loadProjectChartCloud(pid);
-      return { ...snapshot, data: { ...snapshot.data, ...normalizedChart(snapshot.data) } };
-    });
+    cloudSyncRef.current = new CloudSync(
+      host,
+      async () => {
+        const pid = cloudProjectIdRef.current;
+        if (!pid) throw new Error("no cloud project is open");
+        return loadNormalizedChart(pid);
+      },
+      async () => {
+        const pid = cloudProjectIdRef.current;
+        if (!pid) throw new Error("no cloud project is open");
+        return fetchProjectRevision(pid);
+      },
+    );
   }
   const cloudSync = cloudSyncRef.current;
 
@@ -562,54 +602,133 @@ export function useCollabSession({
     };
   }, [cloudProjectId, liveEnabled, difficulties, audioFiles, bgFiles, assetSyncTick, setAudioFiles, setBgFiles]);
 
+  const pendingSaveRef = useRef<PendingCloudSave | null>(null);
+  /** When the edits waiting for the next save started, for the longest wait. */
+  const pendingSinceRef = useRef<number | null>(null);
+
+  /** Saves the open map now, through its CloudSync. */
+  const saveNowRef = useRef<() => void>(() => {});
+  saveNowRef.current = () => {
+    if (!pendingDocSyncRef.current) {
+      pendingSaveRef.current = null;
+      pendingSinceRef.current = null;
+      return;
+    }
+    const pid = cloudProjectIdRef.current;
+    // During a playtest the save waits, captured, until editing resumes.
+    if (!pid || !canEditRef.current) return;
+    pendingSaveRef.current = null;
+    pendingSinceRef.current = null;
+    const recoveryProject = localProjectIdRef.current;
+    const recoveryToken = recoverySaveToken();
+    void cloudSync
+      .save(async (data, expectedRevision, mutationId) => {
+        // Audio and backgrounds publish first, so a saved chart never
+        // names a file the cloud doesn't have yet.
+        await assetPublishPromiseRef.current.catch(() => {});
+        return saveProjectDataCloud(pid, data, mutationId, expectedRevision);
+      })
+      .then((stamp) => {
+        if (cloudProjectIdRef.current !== pid) return;
+        // Only edits the cloud now holds count as saved; anything newer
+        // keeps the map unsaved and schedules the next save.
+        if (cloudSync.isSaved(localEditVersionRef.current)) pendingDocSyncRef.current = false;
+        else setCloudSyncRetry((value) => value + 1);
+        if (!stamp) return;
+        markRecoverySaved(recoveryProject, recoveryToken);
+        const shown = liveSaveErrorRef.current;
+        liveSaveErrorRef.current = null;
+        setCloudError((current) => (current !== null && current === shown ? null : current));
+        // Collaborators learn the revision from this notice (and from the
+        // database's own after migration 0051), so they load the chart only
+        // when it is newer than theirs.
+        collabRef.current?.sendRefresh(stamp);
+      })
+      .catch((error) => {
+        if (cloudProjectIdRef.current !== pid || !canEditRef.current) return;
+        const detail = error instanceof Error ? error.message : t("app.unknownError");
+        liveSaveErrorRef.current = t("app.liveSaveFailed", { detail });
+        setCloudError(liveSaveErrorRef.current);
+        if (cloudSyncTimerRef.current !== null) {
+          window.clearTimeout(cloudSyncTimerRef.current);
+        }
+        cloudSyncTimerRef.current = window.setTimeout(() => {
+          cloudSyncTimerRef.current = null;
+          setCloudSyncRetry((value) => value + 1);
+        }, 2_000);
+      });
+  };
+
+  /**
+   * Saves a map that was closed (or is about to be) before its waiting save
+   * went out, from the state captured at its last change. The editor may
+   * hold another map already, so nothing is merged into it.
+   */
+  const saveClosedMap = useCallback(async (pending: PendingCloudSave) => {
+    try {
+      await assetPublishPromiseRef.current.catch(() => {});
+      const stamp = await saveCapturedCopy(
+        pending.captured,
+        (data, expectedRevision, mutationId) =>
+          saveProjectDataCloud(pending.pid, data, mutationId, expectedRevision),
+        () => loadNormalizedChart(pending.pid),
+      );
+      if (!stamp) return;
+      markRecoverySaved(pending.recoveryProject, pending.recoveryToken);
+      void announceSave(pending.pid, stamp).catch(() => {});
+    } catch {
+      // The map's recovery copy still holds these edits.
+    }
+  }, [markRecoverySaved]);
+
+  const saveClosedMapRef = useRef(saveClosedMap);
+  saveClosedMapRef.current = saveClosedMap;
+
+  /** Sends a waiting save now; resolves once it is in (or has failed). */
+  const flushPendingCloudSave = useCallback(async () => {
+    const pending = pendingSaveRef.current;
+    if (!pending) return;
+    pendingSaveRef.current = null;
+    pendingSinceRef.current = null;
+    if (cloudSyncTimerRef.current !== null) {
+      window.clearTimeout(cloudSyncTimerRef.current);
+      cloudSyncTimerRef.current = null;
+    }
+    await saveClosedMap(pending);
+  }, [saveClosedMap]);
+
+  /** Tells collaborators about a save made outside the live session's own saves. */
+  const announceCloudSave = useCallback((stamp: CloudSyncStamp) => {
+    collabRef.current?.sendRefresh(stamp);
+  }, []);
+
+  // Each change waits for a pause in editing (or the longest wait) and then
+  // saves. What the save will carry is captured each time, so it can still
+  // go out if the map is closed first. A save that comes due during a
+  // playtest waits for it to end (canEdit is a dependency).
   useEffect(() => {
     if (!sessionActiveRef.current || !pendingDocSyncRef.current) return;
+    const pid = cloudProjectIdRef.current;
+    if (!pid) return;
     if (cloudSyncTimerRef.current !== null) {
       window.clearTimeout(cloudSyncTimerRef.current);
     }
+    const now = Date.now();
+    pendingSinceRef.current ??= now;
+    pendingSaveRef.current = {
+      pid,
+      captured: cloudSync.capture(),
+      recoveryProject: localProjectIdRef.current,
+      recoveryToken: recoverySaveToken(),
+    };
+    const delay = Math.max(
+      0,
+      Math.min(SAVE_IDLE_MS, pendingSinceRef.current + SAVE_MAX_WAIT_MS - now),
+    );
     cloudSyncTimerRef.current = window.setTimeout(() => {
       cloudSyncTimerRef.current = null;
-      if (!pendingDocSyncRef.current) return;
-      const pid = cloudProjectIdRef.current;
-      if (!pid || !canEditRef.current) return;
-      const recoveryProject = localProjectIdRef.current;
-      const recoveryToken = recoverySaveToken();
-      void cloudSync
-        .save(async (data, expectedRevision, mutationId) => {
-          // Audio and backgrounds publish first, so a saved chart never
-          // names a file the cloud doesn't have yet.
-          await assetPublishPromiseRef.current.catch(() => {});
-          return saveProjectDataCloud(pid, data, mutationId, expectedRevision);
-        })
-        // doc.bump keeps old deployments functional; revision-aware peers ignore
-        // the duplicate refresh produced by Postgres Changes.
-        .then((stamp) => {
-          if (cloudProjectIdRef.current !== pid) return;
-          // Only edits the cloud now holds count as saved; anything newer
-          // keeps the map unsaved and schedules the next save.
-          if (cloudSync.isSaved(localEditVersionRef.current)) pendingDocSyncRef.current = false;
-          else setCloudSyncRetry((value) => value + 1);
-          if (!stamp) return;
-          markRecoverySaved(recoveryProject, recoveryToken);
-          const shown = liveSaveErrorRef.current;
-          liveSaveErrorRef.current = null;
-          setCloudError((current) => (current !== null && current === shown ? null : current));
-          collabRef.current?.sendRefresh();
-        })
-        .catch((error) => {
-          if (cloudProjectIdRef.current !== pid || !canEditRef.current) return;
-          const detail = error instanceof Error ? error.message : t("app.unknownError");
-          liveSaveErrorRef.current = t("app.liveSaveFailed", { detail });
-          setCloudError(liveSaveErrorRef.current);
-          if (cloudSyncTimerRef.current !== null) {
-            window.clearTimeout(cloudSyncTimerRef.current);
-          }
-          cloudSyncTimerRef.current = window.setTimeout(() => {
-            cloudSyncTimerRef.current = null;
-            setCloudSyncRetry((value) => value + 1);
-          }, 2_000);
-        });
-    }, 250);
+      saveNowRef.current();
+    }, delay);
     return () => {
       if (cloudSyncTimerRef.current !== null) {
         window.clearTimeout(cloudSyncTimerRef.current);
@@ -632,12 +751,64 @@ export function useCollabSession({
     bgScope,
     cloudSyncRetry,
     cloudSync,
+    canEdit,
     markRecoverySaved,
     recoverySaveToken,
   ]);
 
+  // Leaving the tab or the page saves what is waiting right away: through
+  // the map's CloudSync when editing is allowed, otherwise (a playtest is
+  // running) from the captured copy, which leaves the editor alone.
+  useEffect(() => {
+    const flush = () => {
+      const pending = pendingSaveRef.current;
+      if (!pending || !pendingDocSyncRef.current) return;
+      if (cloudSyncTimerRef.current !== null) {
+        window.clearTimeout(cloudSyncTimerRef.current);
+        cloudSyncTimerRef.current = null;
+      }
+      if (canEditRef.current) {
+        saveNowRef.current();
+      } else {
+        pendingSaveRef.current = null;
+        pendingSinceRef.current = null;
+        void saveClosedMapRef.current(pending);
+      }
+    };
+    const onVisibility = () => {
+      if (document.visibilityState === "hidden") flush();
+    };
+    document.addEventListener("visibilitychange", onVisibility);
+    window.addEventListener("pagehide", flush);
+    return () => {
+      document.removeEventListener("visibilitychange", onVisibility);
+      window.removeEventListener("pagehide", flush);
+    };
+  }, []);
+
+  // Another map (or none) replaced this one while its save was waiting:
+  // the captured state goes out on its own. Keyed on the map alone, so the
+  // cleanup runs only when the map changes (or the editor closes).
+  useEffect(() => {
+    const pid = cloudProjectId;
+    if (!pid) return;
+    return () => {
+      const pending = pendingSaveRef.current;
+      if (!pending || pending.pid !== pid) return;
+      pendingSaveRef.current = null;
+      pendingSinceRef.current = null;
+      if (cloudSyncTimerRef.current !== null) {
+        window.clearTimeout(cloudSyncTimerRef.current);
+        cloudSyncTimerRef.current = null;
+      }
+      void saveClosedMapRef.current(pending);
+    };
+  }, [cloudProjectId]);
+
   return {
     announceAssetChange,
+    announceCloudSave,
+    flushPendingCloudSave,
     applyingRemoteRef,
     assetAttemptsRef,
     canEdit,

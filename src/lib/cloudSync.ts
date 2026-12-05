@@ -38,6 +38,16 @@ export type CloudSyncHost = {
   keepLocalCopy(conflicts: number): Promise<void>;
 };
 
+/**
+ * An open map's unsaved state, taken while a save waits: the editor's copy,
+ * the snapshot it is based on and that snapshot's revision.
+ */
+export type CapturedCopy = {
+  copy: EditorCopy;
+  base: MergeableChart | null;
+  revision: number | null;
+};
+
 /** Writes the chart if the cloud copy is still at `expectedRevision`. */
 export type Persist = (
   data: CloudProjectData,
@@ -68,9 +78,15 @@ export class CloudSync {
   private ownMutations = new Set<string>();
   private generation = 0;
 
+  /**
+   * `loadRevision` asks only which revision the cloud copy is at, so a notice
+   * that doesn't say (an older collaborator's, or a reconnect) costs a few
+   * bytes instead of the whole chart when nothing new was saved.
+   */
   constructor(
     private readonly host: CloudSyncHost,
     private readonly loadLatest: () => Promise<CloudChartSnapshot>,
+    private readonly loadRevision?: () => Promise<number | null>,
   ) {}
 
   /** A map was opened (or first saved): its chart and the revision it is. */
@@ -84,6 +100,11 @@ export class CloudSync {
 
   get revision(): number | null {
     return this.baseRevision;
+  }
+
+  /** The editor's copy as it stands, with what it is based on. */
+  capture(): CapturedCopy {
+    return { copy: this.host.read(), base: this.base, revision: this.baseRevision };
   }
 
   /** Whether edits up to `editVersion` are all in the cloud. */
@@ -158,6 +179,12 @@ export class CloudSync {
       ) {
         return;
       }
+      if (change?.revision == null && this.baseRevision !== null && this.loadRevision) {
+        const generation = this.generation;
+        const latest = await this.loadRevision();
+        if (generation !== this.generation) return;
+        if (latest !== null && this.baseRevision !== null && latest <= this.baseRevision) return;
+      }
       await this.pull();
     });
   }
@@ -217,4 +244,51 @@ export function normalizedChart(chart: MergeableChart): MergeableChart {
       timingPoints: normalizeTimingPoints(d.timingPoints),
     })),
   };
+}
+
+/** JSON with object keys sorted, so equal charts compare equal however they were built. */
+function stableJson(value: unknown): string {
+  if (Array.isArray(value)) return `[${value.map(stableJson).join(",")}]`;
+  if (value && typeof value === "object") {
+    const entries = Object.entries(value as Record<string, unknown>)
+      .filter(([, v]) => v !== undefined)
+      .sort(([x], [y]) => (x < y ? -1 : x > y ? 1 : 0));
+    return `{${entries.map(([k, v]) => `${JSON.stringify(k)}:${stableJson(v)}`).join(",")}}`;
+  }
+  return JSON.stringify(value) ?? "null";
+}
+
+const chartKey = (chart: MergeableChart) =>
+  stableJson([chart.meta, chart.timingPoints, chart.difficulties]);
+
+/**
+ * Saves a copy captured from a map that was closed before its save went
+ * out. The editor holds another map by now, so a newer save is merged here
+ * and never put into the editor: edits on both sides survive and, where both
+ * changed the same value, the saved copy wins (the closed map's recovery copy
+ * keeps this window's version). Resolves with the stamp of the save, or null
+ * when there was nothing left to save.
+ */
+export async function saveCapturedCopy(
+  captured: CapturedCopy,
+  persist: Persist,
+  loadLatest: () => Promise<CloudChartSnapshot>,
+): Promise<CloudSyncStamp | null> {
+  let { base, revision } = captured;
+  let chart = captured.copy.chart;
+  for (let attempt = 0; attempt < MAX_SAVE_ATTEMPTS; attempt += 1) {
+    if (revision === null) return null;
+    try {
+      return await persist({ ...captured.copy.extra, ...chart }, revision, crypto.randomUUID());
+    } catch (error) {
+      if (!(error instanceof RevisionConflictError)) throw error;
+      const latest = await loadLatest();
+      const merged = mergeCharts(base, chart, latest.data).value;
+      if (chartKey(merged) === chartKey(latest.data)) return null;
+      base = latest.data;
+      chart = merged;
+      revision = latest.revision;
+    }
+  }
+  throw new Error(t("cloud.keptConflicting"));
 }

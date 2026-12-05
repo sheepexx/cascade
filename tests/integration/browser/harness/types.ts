@@ -34,6 +34,10 @@ export type HarnessApi = {
   redo(): void;
   save(): Promise<void>;
   sendRawOp(op: CollabOp): void;
+  /** Opens another cloud map in this window, as the start menu does. */
+  openProject(id: string): Promise<void>;
+  /** Replaces the open map with a new local one, as an import does. */
+  closeProject(): void;
 };
 
 declare global {

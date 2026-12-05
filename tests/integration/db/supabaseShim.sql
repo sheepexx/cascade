@@ -73,6 +73,18 @@ language sql stable as $$
   select current_setting('realtime.topic', true)
 $$;
 
+-- Broadcast from the database: the real one queues the message for the
+-- channel's subscribers; here it is kept in realtime.messages to look at.
+create or replace function realtime.send(
+  payload jsonb, event text, topic text, private boolean default true
+) returns void
+language plpgsql as $$
+begin
+  insert into realtime.messages (topic, extension, payload, event, private)
+  values (topic, 'broadcast', payload, event, private);
+end;
+$$;
+
 do $$ begin
   create publication supabase_realtime;
 exception when duplicate_object then null; end $$;

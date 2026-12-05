@@ -1,6 +1,12 @@
 import { getSupabase, subscribeSupabase } from "./supabase";
 import { t } from "./i18n/core";
-import type { Comment, CommentVote, PostKind, ReviewSubmission } from "./discussions";
+import type {
+  Comment,
+  CommentVote,
+  DiscussionChange,
+  PostKind,
+  ReviewSubmission,
+} from "./discussions";
 
 export type { Comment, CommentVote } from "./discussions";
 
@@ -26,15 +32,23 @@ export class DiscussionsUnavailableError extends Error {
   }
 }
 
+const COMMENT_COLUMNS =
+  "id,project_id,difficulty_id,author,author_username,author_osu_id,time_ms,body,parent_id,resolved,created_at";
+/** Migration 0050's discussion columns. */
+const DISCUSSION_COLUMNS = `${COMMENT_COLUMNS},kind,review_id,blocks`;
+
 export async function listComments(projectId: string): Promise<Comment[]> {
   const supabase = await getSupabase();
-  const { data, error } = await supabase
-    .from("comments")
-    .select("*")
-    .eq("project_id", projectId)
-    .order("created_at", { ascending: true });
+  const query = (columns: string) =>
+    supabase
+      .from("comments")
+      .select(columns)
+      .eq("project_id", projectId)
+      .order("created_at", { ascending: true });
+  let { data, error } = await query(DISCUSSION_COLUMNS);
+  if (error && isOldDatabase(error)) ({ data, error } = await query(COMMENT_COLUMNS));
   if (error) throw new Error(error.message);
-  return (data ?? []) as Comment[];
+  return (data ?? []) as unknown as Comment[];
 }
 
 /** Every vote on the map's threads; empty on a database without votes. */
@@ -145,11 +159,55 @@ export async function deleteComment(id: string): Promise<void> {
   if (error) throw new Error(error.message);
 }
 
-/** Calls back when a post or a vote on the map changes. */
+type ChangePayload = {
+  eventType: "INSERT" | "UPDATE" | "DELETE";
+  new: Record<string, unknown>;
+  old: Record<string, unknown>;
+};
+
+const isText = (value: unknown): value is string => typeof value === "string";
+
+/**
+ * A post's change as Realtime sends it. Both tables keep the whole row in
+ * their change events (replica identity full); a deletion carries the key.
+ */
+export function commentChange(payload: ChangePayload): DiscussionChange | null {
+  if (payload.eventType === "DELETE") {
+    return isText(payload.old?.id) ? { table: "comments", type: "delete", id: payload.old.id } : null;
+  }
+  const row = payload.new;
+  if (!row || !isText(row.id) || !isText(row.created_at) || !isText(row.body)) return null;
+  return { table: "comments", type: "upsert", row: row as unknown as Comment };
+}
+
+/** A vote's change as Realtime sends it. */
+export function voteChange(payload: ChangePayload): DiscussionChange | null {
+  if (payload.eventType === "DELETE") {
+    const { comment_id, user_id } = payload.old ?? {};
+    return isText(comment_id) && isText(user_id)
+      ? { table: "comment_votes", type: "delete", commentId: comment_id, userId: user_id }
+      : null;
+  }
+  const row = payload.new;
+  if (!row || !isText(row.comment_id) || !isText(row.user_id) || typeof row.score !== "number") {
+    return null;
+  }
+  return { table: "comment_votes", type: "upsert", row: row as unknown as CommentVote };
+}
+
+/**
+ * Calls back with each change to the map's posts and votes, or with null
+ * when the lists should load again: a change it couldn't read, or a rejoin
+ * after a dropped connection that may have missed some.
+ *
+ * Realtime can't filter deletions by map, so a deletion may name a post of
+ * another map; applying it changes nothing here.
+ */
 export function subscribeComments(
   projectId: string,
-  onChange: () => void,
+  onChange: (change: DiscussionChange | null) => void,
 ): () => void {
+  let joined = false;
   return subscribeSupabase((supabase) =>
     supabase
       .channel(`comments:${projectId}`)
@@ -161,7 +219,7 @@ export function subscribeComments(
           table: "comments",
           filter: `project_id=eq.${projectId}`,
         },
-        () => onChange(),
+        (payload) => onChange(commentChange(payload as unknown as ChangePayload)),
       )
       .on(
         "postgres_changes",
@@ -171,8 +229,12 @@ export function subscribeComments(
           table: "comment_votes",
           filter: `project_id=eq.${projectId}`,
         },
-        () => onChange(),
+        (payload) => onChange(voteChange(payload as unknown as ChangePayload)),
       )
-      .subscribe(),
+      .subscribe((status) => {
+        if (status !== "SUBSCRIBED") return;
+        if (joined) onChange(null);
+        joined = true;
+      }),
   );
 }

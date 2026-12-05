@@ -109,11 +109,13 @@ export function MessagesView({
 
   useEffect(() => () => window.clearTimeout(reloadTimer.current), []);
 
+  // Keyed on the id: a refreshed session is the same inbox.
+  const meId = me?.id ?? null;
   useEffect(() => {
-    if (!me) return;
+    if (!meId) return;
     return subscribeSupabase((supabase) =>
       supabase
-        .channel(`messages-inbox:${me.id}`)
+        .channel(`messages-inbox:${meId}`)
         .on(
           "postgres_changes",
           { event: "*", schema: "public", table: "messages" },
@@ -125,7 +127,7 @@ export function MessagesView({
         )
         .subscribe(),
     );
-  }, [me, scheduleReload]);
+  }, [meId, scheduleReload]);
 
   const active = conversations?.find((c) => c.id === conversationId) ?? null;
 

@@ -26,8 +26,15 @@ export type OnlinePlayer = {
 };
 
 const PRESENCE_CHANNEL = "cascade:online";
-const PRESENCE_SEND_MS = 60_000;
-const RECONNECT_MS = 3_000;
+/**
+ * How often the status ("mapping X") is looked at. It is sent only when it
+ * changed: presence stays on the channel for as long as the tab is joined,
+ * and every send reaches every online player.
+ */
+const STATUS_CHECK_MS = 15_000;
+/** Reconnects back off from the first to the last, with jitter. */
+const RECONNECT_MIN_MS = 3_000;
+const RECONNECT_MAX_MS = 60_000;
 
 /**
  * Who is using the app right now. Every signed-in tab tracks itself on a
@@ -44,7 +51,6 @@ export function useOnlinePresence(
   const [peers, setPeers] = useState<PresencePeer[]>([]);
   const [roster, setRoster] = useState<OnlineRosterUser[]>([]);
   const sessionIdRef = useRef(crypto.randomUUID());
-  const lastTrackRef = useRef(0);
   const lastPayloadRef = useRef<TrackedPresence | null>(null);
   const userRef = useRef(user);
   userRef.current = user;
@@ -78,6 +84,9 @@ export function useOnlinePresence(
     let disposed = false;
     let currentChannel: RealtimeChannel | null = null;
     let reconnectTimer: number | undefined;
+    let reconnectAttempt = 0;
+    /** A reconnect that came due while the tab was hidden waits to be shown. */
+    let reconnectWhenVisible = false;
 
     const payload = (): TrackedPresence | null => {
       const me = userRef.current;
@@ -105,13 +114,9 @@ export function useOnlinePresence(
     };
 
     const track = (ch: RealtimeChannel, force = false) => {
-      const now = Date.now();
       const p = payload();
       if (!p) return;
-      const statusChanged = lastPayloadRef.current?.status !== p.status;
-      if (!force && !statusChanged && now - lastTrackRef.current < PRESENCE_SEND_MS)
-        return;
-      lastTrackRef.current = now;
+      if (!force && lastPayloadRef.current?.status === p.status) return;
       lastPayloadRef.current = p;
       void ch.track(p);
     };
@@ -128,16 +133,30 @@ export function useOnlinePresence(
         .catch(() => {});
     };
 
+    const scheduleReconnect = () => {
+      if (disposed || reconnectTimer !== undefined || reconnectWhenVisible) return;
+      const ceiling = Math.min(RECONNECT_MIN_MS * 2 ** reconnectAttempt, RECONNECT_MAX_MS);
+      reconnectAttempt += 1;
+      reconnectTimer = window.setTimeout(() => {
+        reconnectTimer = undefined;
+        if (document.visibilityState === "hidden") {
+          reconnectWhenVisible = true;
+          return;
+        }
+        connect();
+      }, ceiling / 2 + Math.random() * (ceiling / 2));
+    };
+
     const open = (supabase: SupabaseClient) => {
       const ch = supabase.channel(PRESENCE_CHANNEL, {
         config: { presence: { key: sessionIdRef.current } },
       });
       currentChannel = ch;
-      lastTrackRef.current = 0;
       ch.on("presence", { event: "sync" }, () => sync(ch));
       ch.subscribe((status) => {
         if (disposed || currentChannel !== ch) return;
         if (status === "SUBSCRIBED") {
+          reconnectAttempt = 0;
           track(ch, true);
           sync(ch);
         } else if (
@@ -147,12 +166,7 @@ export function useOnlinePresence(
         ) {
           if (currentChannel === ch) currentChannel = null;
           void supabase.removeChannel(ch);
-          if (!disposed && reconnectTimer === undefined) {
-            reconnectTimer = window.setTimeout(() => {
-              reconnectTimer = undefined;
-              connect();
-            }, RECONNECT_MS);
-          }
+          scheduleReconnect();
         }
       });
     };
@@ -160,16 +174,24 @@ export function useOnlinePresence(
     connect();
 
     const onVisibility = () => {
+      if (document.visibilityState === "visible" && reconnectWhenVisible) {
+        reconnectWhenVisible = false;
+        connect();
+        return;
+      }
       const ch = currentChannel;
       if (!ch) return;
       if (document.visibilityState === "visible") track(ch, true);
-      else void ch.untrack();
+      else {
+        lastPayloadRef.current = null;
+        void ch.untrack();
+      }
     };
     document.addEventListener("visibilitychange", onVisibility);
     const heartbeat = window.setInterval(() => {
       const ch = currentChannel;
-      if (ch) track(ch);
-    }, PRESENCE_SEND_MS);
+      if (ch && document.visibilityState === "visible") track(ch);
+    }, STATUS_CHECK_MS);
 
     return () => {
       disposed = true;

@@ -30,6 +30,8 @@ export type SharedMapAssetRow = {
   audio_paths: Record<string, string> | null;
   bg_path: string | null;
   card_path: string | null;
+  /** The published chart (migration 0051); missing before it. */
+  data_path?: string | null;
 };
 
 type UserMenuBackgroundRow = {
@@ -111,8 +113,16 @@ const SLUG_RE = /^[a-z0-9]{4,32}$/i;
  */
 const SHARED_REVISION_RE = /^r[a-z0-9]{6,16}$/;
 const MAX_SIGNED_PATHS = 100;
-const SIGNED_URL_TTL = "1h";
+/**
+ * Signed links are made for the hour they're asked in and last until the
+ * end of the next one. The same file gets the same link within the hour, so
+ * the browser's cache serves the start menu's thumbnails again instead of
+ * fetching them on every visit.
+ */
+const SIGNED_URL_BUCKET_SECONDS = 60 * 60;
 const STORAGE_TOKEN_ISSUER = "cascade-storage";
+/** Hash-named project files never change, so browsers may keep them. */
+const IMMUTABLE_PRIVATE_CACHE = "private, max-age=31536000, immutable";
 
 export async function handleStorageRoute(
   req: Request,
@@ -214,6 +224,12 @@ export async function handleStorageRoute(
     const auth = await authenticate();
     if (!auth) return storageJson({ error: "unauthorized" }, 401, env);
     return deleteProject(projectRoot[1], auth, env);
+  }
+
+  if (/^\/storage\/projects\/signed-urls\/?$/i.test(url.pathname) && req.method === "POST") {
+    const auth = await authenticate();
+    if (!auth) return storageJson({ error: "unauthorized" }, 401, env);
+    return createSignedUrlsAcrossProjects(req, url, auth, env);
   }
 
   const signedUrls = url.pathname.match(
@@ -472,11 +488,10 @@ export async function handleMapCardRoute(
 }
 
 async function adminStorageStats(env: WorkerEnv): Promise<Response> {
-  const [projects, r2Shared, maps, supabaseShared] = await Promise.all([
+  const [projects, r2Shared, { maps, shared: supabaseShared }] = await Promise.all([
     r2BucketUsage(env.PROJECT_ASSETS),
     r2BucketUsage(env.SHARED_ASSETS),
-    supabaseBucketUsage("maps", env),
-    supabaseBucketUsage("shared", env),
+    supabaseStorageUsage(env),
   ]);
   const cloudflare = addStorageUsage(projects, r2Shared);
   const supabase = addStorageUsage(maps, supabaseShared);
@@ -513,6 +528,33 @@ export async function r2BucketUsage(bucket: R2Bucket): Promise<StorageUsage> {
     cursor = page.truncated ? page.cursor : undefined;
   } while (cursor);
   return usage;
+}
+
+/**
+ * What the old Supabase Storage buckets still hold: one query over
+ * storage.objects (migration 0051), or before that a listing of every folder.
+ */
+async function supabaseStorageUsage(
+  env: WorkerEnv,
+): Promise<{ maps: StorageUsage; shared: StorageUsage }> {
+  const response = await supabaseRest(env, "/rpc/admin_storage_bucket_usage", {
+    method: "POST",
+    headers: { ...serviceHeaders(env), "Content-Type": "application/json" },
+    body: "{}",
+  });
+  if (response.ok) {
+    const rows = (await response.json()) as { bucket?: unknown; bytes?: unknown; objects?: unknown }[];
+    const usage = (bucket: string): StorageUsage => {
+      const row = Array.isArray(rows) ? rows.find((r) => r.bucket === bucket) : undefined;
+      return { bytes: Number(row?.bytes ?? 0) || 0, objects: Number(row?.objects ?? 0) || 0 };
+    };
+    return { maps: usage("maps"), shared: usage("shared") };
+  }
+  const [maps, shared] = await Promise.all([
+    supabaseBucketUsage("maps", env),
+    supabaseBucketUsage("shared", env),
+  ]);
+  return { maps, shared };
 }
 
 async function supabaseBucketUsage(
@@ -596,7 +638,14 @@ async function getPrivateProjectObject(
   }
   if (!allowed) return storageJson({ error: "forbidden" }, 403, env);
 
-  const response = await serveR2Object(env.PROJECT_ASSETS, key, req, env, false);
+  const response = await serveR2Object(
+    env.PROJECT_ASSETS,
+    key,
+    req,
+    env,
+    false,
+    checksumFromProjectKey(key) ? IMMUTABLE_PRIVATE_CACHE : undefined,
+  );
   if (response) return response;
   if (fallbackEnabled(env)) {
     const fallback = await serveSupabaseObject("maps", key, req, env, false);
@@ -626,21 +675,110 @@ async function createSignedProjectUrls(
   const paths = [...new Set(payload.paths.filter((path): path is string => typeof path === "string"))];
   const urls: Record<string, string> = {};
   for (const path of paths) {
-    if (!path.startsWith(`${projectId}/`) || !decodeSafePath(path)) continue;
-    const token = await new SignJWT({
-      purpose: "project-asset",
-      projectId,
-      key: path,
-    })
-      .setProtectedHeader({ alg: "HS256", typ: "JWT" })
-      .setIssuer(STORAGE_TOKEN_ISSUER)
-      .setIssuedAt()
-      .setExpirationTime(SIGNED_URL_TTL)
-      .sign(new TextEncoder().encode(env.COOKIE_SECRET));
-    const relative = path.slice(projectId.length + 1);
-    urls[path] = `${url.origin}/storage/projects/${projectId}/${encodeObjectPath(relative)}?token=${encodeURIComponent(token)}`;
+    const signed = await signedProjectUrl(url.origin, projectId, path, env);
+    if (signed) urls[path] = signed;
   }
   return storageJson({ urls }, 200, env);
+}
+
+/** A link to one project file that works without a session until its hour is over. */
+async function signedProjectUrl(
+  origin: string,
+  projectId: string,
+  path: string,
+  env: WorkerEnv,
+): Promise<string | null> {
+  if (!path.startsWith(`${projectId}/`) || !decodeSafePath(path)) return null;
+  const hour = Math.floor(Date.now() / 1000 / SIGNED_URL_BUCKET_SECONDS);
+  // No issued-at claim: the token is the same for the whole hour.
+  const token = await new SignJWT({
+    purpose: "project-asset",
+    projectId,
+    key: path,
+  })
+    .setProtectedHeader({ alg: "HS256", typ: "JWT" })
+    .setIssuer(STORAGE_TOKEN_ISSUER)
+    .setExpirationTime((hour + 2) * SIGNED_URL_BUCKET_SECONDS)
+    .sign(new TextEncoder().encode(env.COOKIE_SECRET));
+  const relative = path.slice(projectId.length + 1);
+  return `${origin}/storage/projects/${projectId}/${encodeObjectPath(relative)}?token=${encodeURIComponent(token)}`;
+}
+
+const MAX_SIGNED_PATHS_ACROSS_PROJECTS = 200;
+
+/**
+ * Signed links for files of several projects at once, such as the start
+ * menu's thumbnails: one request, and one database check for every project
+ * the caller can open (migration 0051), rather than one of each per project.
+ */
+async function createSignedUrlsAcrossProjects(
+  req: Request,
+  url: URL,
+  auth: StorageAuthContext,
+  env: WorkerEnv,
+): Promise<Response> {
+  const contentLength = Number(req.headers.get("Content-Length") ?? "0");
+  if (Number.isFinite(contentLength) && contentLength > 48 * 1024) {
+    return storageJson({ error: "request too large" }, 413, env);
+  }
+  const payload = (await req.json().catch(() => null)) as { paths?: unknown } | null;
+  if (
+    !payload ||
+    !Array.isArray(payload.paths) ||
+    payload.paths.length > MAX_SIGNED_PATHS_ACROSS_PROJECTS
+  ) {
+    return storageJson({ error: "invalid paths" }, 400, env);
+  }
+  const byProject = new Map<string, string[]>();
+  for (const path of new Set(payload.paths)) {
+    if (typeof path !== "string") continue;
+    const projectId = path.split("/", 1)[0];
+    if (!UUID_RE.test(projectId)) continue;
+    const list = byProject.get(projectId) ?? [];
+    list.push(path);
+    byProject.set(projectId, list);
+  }
+  const allowed = await viewableProjects(env, auth.supabaseToken, [...byProject.keys()]);
+  const urls: Record<string, string> = {};
+  for (const [projectId, paths] of byProject) {
+    if (!allowed.has(projectId.toLowerCase())) continue;
+    for (const path of paths) {
+      const signed = await signedProjectUrl(url.origin, projectId, path, env);
+      if (signed) urls[path] = signed;
+    }
+  }
+  return storageJson({ urls }, 200, env);
+}
+
+/** The projects of `ids` the caller can open, in one query where the database allows. */
+async function viewableProjects(
+  env: WorkerEnv,
+  supabaseToken: string,
+  ids: string[],
+): Promise<Set<string>> {
+  if (!ids.length) return new Set();
+  const response = await supabaseRest(env, "/rpc/viewable_projects", {
+    method: "POST",
+    headers: {
+      ...userHeaders(env, supabaseToken),
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({ p_ids: ids }),
+  });
+  if (response.ok) {
+    const rows = (await response.json()) as unknown;
+    return new Set(
+      (Array.isArray(rows) ? rows : [])
+        .map((row) => (typeof row === "string" ? row : (row as { viewable_projects?: unknown })?.viewable_projects))
+        .filter((id): id is string => typeof id === "string")
+        .map((id) => id.toLowerCase()),
+    );
+  }
+  // Before migration 0051: one check per project, as the single-project route does.
+  const checks = await Promise.all(
+    ids.map(async (id) => [id, await projectAllowed(env, supabaseToken, id, "can_view_project")] as const),
+  );
+  return new Set(checks.filter(([, ok]) => ok).map(([id]) => id.toLowerCase()));
 }
 
 async function verifyProjectAssetToken(
@@ -1356,12 +1494,15 @@ async function serveR2Object(
   req: Request,
   env: WorkerEnv,
   isPublic: boolean,
+  /** Replaces the stored Cache-Control, for files whose address names their content. */
+  cacheControl?: string,
 ): Promise<Response | null> {
   if (req.method === "HEAD") {
     const object = await bucket.head(key);
     if (!object) return null;
     const headers = objectHeaders(env, isPublic);
     object.writeHttpMetadata(headers);
+    if (cacheControl) headers.set("Cache-Control", cacheControl);
     applyAssetResponseSecurity(headers);
     headers.set("Content-Length", String(object.size));
     headers.set("ETag", object.httpEtag);
@@ -1374,6 +1515,7 @@ async function serveR2Object(
   if (!object) return null;
   const headers = objectHeaders(env, isPublic);
   object.writeHttpMetadata(headers);
+  if (cacheControl) headers.set("Cache-Control", cacheControl);
   applyAssetResponseSecurity(headers);
   headers.set("ETag", object.httpEtag);
   headers.set("Accept-Ranges", "bytes");
@@ -1570,14 +1712,15 @@ async function pruneSharedMap(
   auth: StorageAuthContext,
   env: WorkerEnv,
 ): Promise<Response> {
-  const params = new URLSearchParams({
-    slug: `eq.${slug}`,
-    select: "owner,audio_path,audio_paths,bg_path,card_path",
-    limit: "1",
-  });
-  const response = await supabaseRest(env, `/shared_maps?${params}`, {
-    headers: serviceHeaders(env),
-  });
+  const read = (select: string) =>
+    supabaseRest(
+      env,
+      `/shared_maps?${new URLSearchParams({ slug: `eq.${slug}`, select, limit: "1" })}`,
+      { headers: serviceHeaders(env) },
+    );
+  let response = await read("owner,audio_path,audio_paths,bg_path,card_path,data_path");
+  // Before migration 0051 there is no published chart file to keep.
+  if (response.status === 400) response = await read("owner,audio_path,audio_paths,bg_path,card_path");
   if (!response.ok) throw new Error("could not read shared map");
   const row = ((await response.json()) as SharedMapAssetRow[])[0];
   if (!row) return storageJson({ error: "not found" }, 404, env);
@@ -1607,7 +1750,7 @@ async function pruneSharedMap(
 /** Every stored file a shared map's row uses. */
 export function sharedMapReferences(row: SharedMapAssetRow): Set<string> {
   const keep = new Set<string>();
-  for (const path of [row.audio_path, row.bg_path, row.card_path]) {
+  for (const path of [row.audio_path, row.bg_path, row.card_path, row.data_path]) {
     if (path) keep.add(path);
   }
   for (const path of Object.values(row.audio_paths ?? {})) {

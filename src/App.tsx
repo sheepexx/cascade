@@ -888,6 +888,7 @@ export default function App() {
   const audioDuration = audio.duration;
   const {
     announceAssetChange,
+    announceCloudSave,
     applyingRemoteRef,
     assetAttemptsRef,
     canEdit,
@@ -898,6 +899,7 @@ export default function App() {
     collabRef,
     commitDiffFields,
     commitNoteOp,
+    flushPendingCloudSave,
     liveEnabled,
     localEditVersionRef,
     markStructural,
@@ -2895,6 +2897,7 @@ export default function App() {
     setDuplicateCloudMatches,
   } = useCloudProject({
     activeId,
+    announceCloudSave,
     assetAttemptsRef,
     audioFiles: inUse.audio,
     authUser,
@@ -2904,6 +2907,7 @@ export default function App() {
     cloudProjectId,
     cloudSync,
     difficulties,
+    flushPendingCloudSave,
     localEditVersionRef,
     localProjectId,
     markRecoverySaved,

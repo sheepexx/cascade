@@ -213,7 +213,13 @@ class FakeChannel {
       this.state = delivery.body as Record<string, unknown[]>;
       for (const l of this.listeners) if (l.type === "presence") l.callback({});
     } else if (delivery.type === "postgres") {
-      for (const l of this.listeners) if (l.type === "postgres_changes") l.callback(delivery.body);
+      // Each binding hears only its own table, as Realtime routes them.
+      const table = (delivery.body as { table?: unknown }).table;
+      for (const l of this.listeners) {
+        if (l.type === "postgres_changes" && (l.filter.table === undefined || l.filter.table === table)) {
+          l.callback(delivery.body);
+        }
+      }
     }
   }
 

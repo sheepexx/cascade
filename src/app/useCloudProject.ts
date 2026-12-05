@@ -2,7 +2,7 @@ import { useCallback, useState } from "react";
 import type { Dispatch, MutableRefObject, SetStateAction } from "react";
 import { logAnalyticsEvent } from "../lib/analytics";
 import type { AuthUser } from "../lib/auth";
-import type { DuplicateProjectMatch } from "../lib/cloud";
+import type { CloudSyncStamp, DuplicateProjectMatch } from "../lib/cloud";
 import {
   fetchProjectRevision,
   findDuplicateProjectsCloud,
@@ -35,8 +35,12 @@ import { decodeJwtClaims } from "./appUtils";
  * map's goes through the session's CloudSync like its autosaves, and a map
  * chosen to overwrite is checked at the revision it has just before.
  */
+/** How long opening a map waits for the previous map's last save. */
+const FLUSH_BEFORE_OPEN_MS = 10_000;
+
 export function useCloudProject({
   activeId,
+  announceCloudSave,
   assetAttemptsRef,
   audioFiles,
   authUser,
@@ -46,6 +50,7 @@ export function useCloudProject({
   cloudProjectId,
   cloudSync,
   difficulties,
+  flushPendingCloudSave,
   localEditVersionRef,
   localProjectId,
   markRecoverySaved,
@@ -71,6 +76,8 @@ export function useCloudProject({
   view,
 }: {
   activeId: string;
+  /** Tells collaborators about an explicit save, naming its revision. */
+  announceCloudSave: (stamp: CloudSyncStamp) => void;
   assetAttemptsRef: MutableRefObject<Map<string, number>>;
   /** The songs some difficulty uses (useFilesInUse): a cloud save holds only these. */
   audioFiles: Record<string, LoadedFile>;
@@ -82,6 +89,8 @@ export function useCloudProject({
   cloudProjectId: string | null;
   cloudSync: CloudSync;
   difficulties: Difficulty[];
+  /** Sends the open map's waiting save before another map replaces it. */
+  flushPendingCloudSave: () => Promise<void>;
   localEditVersionRef: MutableRefObject<number>;
   localProjectId: string;
   markRecoverySaved: (forProject: string, token: number) => void;
@@ -169,7 +178,7 @@ export function useCloudProject({
       if (cloudProjectId) {
         // The open cloud map: in turn with its autosaves, against the
         // revision this copy is based on, merging a newer save if needed.
-        await cloudSync.save(
+        const stamp = await cloudSync.save(
           async (saveData, expectedRevision, mutationId) => {
             const saved = await saveProjectCloud({
               ownerId: authUser.id,
@@ -184,6 +193,7 @@ export function useCloudProject({
           { force: true },
         );
         if (cloudSync.isSaved(localEditVersionRef.current)) pendingDocSyncRef.current = false;
+        if (stamp) announceCloudSave(stamp);
         id = cloudProjectId;
       } else {
         // A new map, or one the user chose to overwrite with this copy: the
@@ -253,6 +263,7 @@ export function useCloudProject({
       setCloudSaveStatus("error");
     }
   }, [
+    announceCloudSave,
     setCloudError,
     setCloudOwnerId,
     setCloudProjectId,
@@ -282,6 +293,12 @@ export function useCloudProject({
     setCloudError(null);
     setModal(null);
     setImportingMap(true);
+    // The open map's waiting save goes out first, so reopening the same map
+    // shows it and switching maps doesn't leave it behind.
+    await Promise.race([
+      flushPendingCloudSave(),
+      new Promise<void>((resolve) => window.setTimeout(resolve, FLUSH_BEFORE_OPEN_MS)),
+    ]);
     pendingDocSyncRef.current = false;
     // Drops any save or merge still queued for the map being closed.
     cloudSync.reset(null, null);
@@ -347,7 +364,7 @@ export function useCloudProject({
     } finally {
       setImportingMap(false);
     }
-  }, [assetAttemptsRef, cloudSync, localEditVersionRef, opRedoRef, opUndoRef, pendingDocSyncRef, pendingSeekRef, publishedAssetBlobsRef, replaceProject, authUserRef, setBgScope, setCloudError, setCloudOwnerId, setCloudProjectId, setImportingMap, setModal, setMyRole, setView]);
+  }, [assetAttemptsRef, cloudSync, flushPendingCloudSave, localEditVersionRef, opRedoRef, opUndoRef, pendingDocSyncRef, pendingSeekRef, publishedAssetBlobsRef, replaceProject, authUserRef, setBgScope, setCloudError, setCloudOwnerId, setCloudProjectId, setImportingMap, setModal, setMyRole, setView]);
 
   return {
     cloudSaveStatus,

@@ -8,6 +8,7 @@ import {
   deleteProjectAsset,
   deleteProjectWithAssets,
   downloadProjectAsset,
+  downloadSignedAsset,
   uploadProjectAsset,
 } from "./storage";
 import type {
@@ -199,6 +200,10 @@ async function saveProjectCloudOnce(params: SaveParams): Promise<SavedCloudProje
     id = inserted.id as string;
   }
 
+  // Files are named by their content, so one the map already has in the
+  // cloud needs no second upload.
+  const stored = projectId ? await storedAssetPaths(id) : new Set<string>();
+  const skipped: { path: string; blob: Blob }[] = [];
   const uploadedPaths: string[] = [];
   let revision: number | null = null;
   try {
@@ -213,8 +218,12 @@ async function saveProjectCloudOnce(params: SaveParams): Promise<SavedCloudProje
 
     for (const asset of prepared) {
       const storagePath = `${id}/${asset.sha}.${asset.ext}`;
-      await uploadProjectAsset(id, storagePath, asset.blob);
-      uploadedPaths.push(storagePath);
+      if (stored.has(storagePath)) {
+        skipped.push({ path: storagePath, blob: asset.blob });
+      } else {
+        await uploadProjectAsset(id, storagePath, asset.blob);
+        uploadedPaths.push(storagePath);
+      }
       assetRows.push({
         project_id: id,
         kind: asset.kind,
@@ -282,7 +291,87 @@ async function saveProjectCloudOnce(params: SaveParams): Promise<SavedCloudProje
     throw err;
   }
 
+  // After the save, outside the cleanup above: the saved manifest names
+  // these files, so a failure here must not delete anything it uploaded.
+  await restoreSkippedAssets(id, skipped);
   return { id, revision };
+}
+
+/**
+ * The files a cloud map's manifest names. A row is written only after its
+ * upload succeeds and a file is deleted only once no row names it, so a
+ * named file is in storage. Empty when they can't be read: then everything
+ * uploads, as before.
+ */
+async function storedAssetPaths(projectId: string): Promise<Set<string>> {
+  try {
+    const supabase = await getSupabase();
+    const { data, error } = await supabase
+      .from("project_assets")
+      .select("storage_path")
+      .eq("project_id", projectId);
+    if (error) return new Set();
+    return new Set(
+      (data ?? [])
+        .map((row) => (row as { storage_path?: unknown }).storage_path)
+        .filter((path): path is string => typeof path === "string"),
+    );
+  } catch {
+    return new Set();
+  }
+}
+
+/**
+ * Files a save named without uploading, because the cloud already had them,
+ * are checked once the save is in: a collaborator replacing a song at the
+ * same moment could have deleted one. Any that is gone is uploaded again.
+ */
+async function restoreSkippedAssets(
+  projectId: string,
+  skipped: { path: string; blob: Blob }[],
+): Promise<void> {
+  if (!skipped.length) return;
+  const signed = await signedProjectLinks(skipped.map((s) => s.path));
+  for (const { path, blob } of skipped) {
+    const url = signed[path];
+    const present = url
+      ? await fetch(url, { method: "HEAD" }).then((r) => r.ok, () => false)
+      : false;
+    if (!present) await uploadProjectAsset(projectId, path, blob);
+  }
+}
+
+/** Signed links for these files, or none when the Worker can't make them. */
+async function signedProjectLinks(paths: string[]): Promise<Record<string, string>> {
+  if (!paths.length) return {};
+  try {
+    return await createProjectAssetUrls(paths);
+  } catch {
+    return {};
+  }
+}
+
+/**
+ * Downloads a project's files through signed links: one check that the
+ * caller may open the project, instead of one per file, and links the
+ * browser can cache. Falls back to the session route file by file.
+ */
+async function downloadProjectFiles(
+  projectId: string,
+  paths: string[],
+): Promise<Map<string, Promise<Blob>>> {
+  const signed = await signedProjectLinks(paths);
+  const out = new Map<string, Promise<Blob>>();
+  for (const path of paths) {
+    const url = signed[path];
+    out.set(
+      path,
+      url
+        ? downloadSignedAsset(url).catch(() => downloadProjectAsset(projectId, path))
+        : downloadProjectAsset(projectId, path),
+    );
+  }
+  return out;
 }
 
 type SavedRow = {
@@ -585,6 +674,7 @@ export async function loadProjectCloud(id: string): Promise<LoadedCloudProject> 
   const bg: CloudAsset[] = [];
   const samples: CloudAsset[] = [];
   const rows = assetsInUse(data, assets ?? []);
+  const signed = await signedProjectLinks(rows.map((row) => row.storage_path as string));
   let nextAsset = 0;
   await Promise.all(
     Array.from({ length: Math.min(4, rows.length) }, async () => {
@@ -592,7 +682,11 @@ export async function loadProjectCloud(id: string): Promise<LoadedCloudProject> 
         const index = nextAsset++;
         const asset = rows[index];
         if (!asset) return;
-        const blob = await downloadProjectAsset(id, asset.storage_path as string);
+        const path = asset.storage_path as string;
+        const url = signed[path];
+        const blob = url
+          ? await downloadSignedAsset(url).catch(() => downloadProjectAsset(id, path))
+          : await downloadProjectAsset(id, path);
         const entry = { name: asset.filename as string, blob };
         const kind = assetKind(asset.kind);
         if (kind === "audio") audio.push(entry);
@@ -654,11 +748,13 @@ export async function loadProjectAssets(
   if (error) throw new Error(error.message);
 
   const out: (CloudAsset & { kind: CloudAssetKind })[] = [];
+  const downloads = await downloadProjectFiles(
+    projectId,
+    (rows ?? []).map((row) => row.storage_path as string),
+  );
   for (const a of rows ?? []) {
-    const blob = await downloadProjectAsset(
-      projectId,
-      a.storage_path as string,
-    ).catch(() => null);
+    const blob = await (downloads.get(a.storage_path as string) ?? Promise.reject())
+      .catch(() => null);
     const kind = assetKind(a.kind);
     if (!blob || !kind) continue;
     out.push({ name: a.filename as string, blob, kind });

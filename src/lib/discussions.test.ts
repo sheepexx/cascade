@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
+  applyCommentChange,
+  applyVoteChange,
   buildReview,
   buildThreads,
   channelOf,
@@ -176,5 +178,46 @@ describe("buildReview", () => {
     const eleven = Array.from({ length: 11 }, (_, i) => issue(`issue ${i}`));
     expect(buildReview(eleven, "hard", label)).toBeNull();
     expect(buildReview(eleven.slice(0, 10), "hard", label)?.embeds).toHaveLength(10);
+  });
+});
+
+describe("applyCommentChange / applyVoteChange", () => {
+  const post = (id: string, created_at: string, body = id): Comment => ({
+    id,
+    project_id: "p",
+    difficulty_id: null,
+    author: "u1",
+    author_username: "one",
+    author_osu_id: null,
+    time_ms: null,
+    body,
+    parent_id: null,
+    resolved: false,
+    created_at,
+    kind: "suggestion",
+  });
+
+  it("adds, edits and removes posts in place, oldest first", () => {
+    const a = post("a", "2026-12-01T10:00:00+00:00");
+    const c = post("c", "2026-12-03T10:00:00+00:00");
+    let list = [a, c];
+    list = applyCommentChange(list, { table: "comments", type: "upsert", row: post("b", "2026-12-02T10:00:00+00:00") });
+    expect(list.map((x) => x.id)).toEqual(["a", "b", "c"]);
+    list = applyCommentChange(list, { table: "comments", type: "upsert", row: { ...a, body: "edited", resolved: true } });
+    expect(list[0]).toMatchObject({ id: "a", body: "edited", resolved: true });
+    list = applyCommentChange(list, { table: "comments", type: "delete", id: "b" });
+    expect(list.map((x) => x.id)).toEqual(["a", "c"]);
+    // A vote change leaves the posts alone.
+    expect(applyCommentChange(list, { table: "comment_votes", type: "delete", commentId: "a", userId: "u" })).toBe(list);
+  });
+
+  it("adds, changes and removes one person's vote on a post", () => {
+    const vote = { comment_id: "a", user_id: "u1", username: "one", score: 1, created_at: "2026-12-01T10:00:00+00:00" };
+    let votes = applyVoteChange([], { table: "comment_votes", type: "upsert", row: vote });
+    expect(votes).toEqual([vote]);
+    votes = applyVoteChange(votes, { table: "comment_votes", type: "upsert", row: { ...vote, score: -1 } });
+    expect(votes).toEqual([{ ...vote, score: -1 }]);
+    votes = applyVoteChange(votes, { table: "comment_votes", type: "delete", commentId: "a", userId: "u1" });
+    expect(votes).toEqual([]);
   });
 });

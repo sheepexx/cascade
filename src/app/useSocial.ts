@@ -14,6 +14,12 @@ import {
 import { parseSocialPath, sameRoute, socialPath, type SocialRoute } from "../lib/socialRoute";
 
 const HEARTBEAT_MS = 2 * 60_000;
+/**
+ * Coming back to the tab sends a heartbeat and checks the badge counts only
+ * when the last ones are this old: the counts follow the notification inbox
+ * over Realtime already, and a quick tab switch needn't announce anything.
+ */
+const RETURN_REFRESH_MS = 60_000;
 const NO_COUNTS: SocialCounts = { unread_messages: 0, pending_requests: 0 };
 
 /**
@@ -103,8 +109,11 @@ export function useSocialPresence({
   const active = enabled && !!authUser;
   const userId = authUser?.id ?? null;
 
+  const lastCountsRef = useRef(0);
+  const lastBeatRef = useRef(0);
   const refreshCounts = useCallback(() => {
     if (!active) return;
+    lastCountsRef.current = Date.now();
     void getSocialCounts()
       .then(setCounts)
       .catch(() => {});
@@ -142,15 +151,16 @@ export function useSocialPresence({
     }
     const beat = () => {
       if (document.visibilityState !== "visible") return;
+      lastBeatRef.current = Date.now();
       void heartbeat(activityRef.current).catch(() => {});
     };
     beat();
     const id = window.setInterval(beat, HEARTBEAT_MS);
     const onVisible = () => {
-      if (document.visibilityState === "visible") {
-        beat();
-        refreshCounts();
-      }
+      if (document.visibilityState !== "visible") return;
+      const now = Date.now();
+      if (now - lastBeatRef.current >= RETURN_REFRESH_MS) beat();
+      if (now - lastCountsRef.current >= RETURN_REFRESH_MS) refreshCounts();
     };
     document.addEventListener("visibilitychange", onVisible);
     return () => {

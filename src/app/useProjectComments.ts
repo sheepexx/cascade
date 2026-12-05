@@ -11,10 +11,13 @@ import {
   voteComment,
 } from "../lib/comments";
 import {
+  applyCommentChange,
+  applyVoteChange,
   buildThreads,
   openIssueCount,
   summarizeVotes,
   type Comment,
+  type DiscussionChange,
   type CommentVote,
   type PostKind,
   type ReviewSubmission,
@@ -67,23 +70,51 @@ export function useProjectComments(projectId: string | null, me: CommentAuthor |
     setError(null);
     if (!projectId || !meId) return;
     let cancelled = false;
-    const load = async () => {
+    /**
+     * Changes that arrived while a load was running, which its result may
+     * predate. They are applied again over the result, in the order they came.
+     */
+    let arrivedDuringLoad: DiscussionChange[] | null = null;
+    let reloadTimer: number | undefined;
+    let loads = 0;
+    const load = async (): Promise<void> => {
+      const arrived: DiscussionChange[] = [];
+      arrivedDuringLoad = arrived;
+      const mine = ++loads;
       try {
         const [c, v] = await Promise.all([listComments(projectId), listCommentVotes(projectId)]);
-        if (cancelled) return;
-        setComments(c);
-        setVotes(v);
+        // A newer load started meanwhile; its result is the one to show.
+        if (cancelled || mine !== loads) return;
+        setComments(arrived.reduce(applyCommentChange, c));
+        setVotes(arrived.reduce(applyVoteChange, v));
       } catch (e) {
         if (!cancelled) setError(e instanceof Error ? e.message : tRef.current("comments.loadFailed"));
       } finally {
+        if (arrivedDuringLoad === arrived) arrivedDuringLoad = null;
         if (!cancelled) setLoaded(true);
       }
     };
+    const scheduleLoad = () => {
+      window.clearTimeout(reloadTimer);
+      reloadTimer = window.setTimeout(() => void load(), 300);
+    };
     loadRef.current = load;
     void load();
-    const unsubscribe = subscribeComments(projectId, () => void load());
+    // Each change is applied in place, so a review raising ten discussions
+    // or a run of votes doesn't load both lists again each time.
+    const unsubscribe = subscribeComments(projectId, (change) => {
+      if (cancelled) return;
+      if (!change) {
+        scheduleLoad();
+        return;
+      }
+      arrivedDuringLoad?.push(change);
+      setComments((prev) => applyCommentChange(prev, change));
+      setVotes((prev) => applyVoteChange(prev, change));
+    });
     return () => {
       cancelled = true;
+      window.clearTimeout(reloadTimer);
       loadRef.current = async () => {};
       unsubscribe();
     };

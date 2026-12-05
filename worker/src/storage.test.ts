@@ -731,3 +731,133 @@ describe("resolveRange", () => {
     });
   });
 });
+
+describe("project file links and caching", () => {
+  const owner = "8c1f6e4e-0f3c-4c3e-9b3a-1c2d3e4f5a6b";
+  const projectA = "11111111-1111-4111-8111-111111111111";
+  const projectB = "22222222-2222-4222-8222-222222222222";
+  const sha = "a".repeat(64);
+  const auth: StorageAuthContext = { uid: owner, isAdmin: false, supabaseToken: "user-token" };
+
+  function env(bucket?: Partial<R2Bucket>): WorkerEnv {
+    const store = (bucket ?? {}) as R2Bucket;
+    return {
+      PROJECT_ASSETS: store,
+      SHARED_ASSETS: store,
+      CLIENT_ID: "60987",
+      FRONTEND_URL: "https://cascade.sheepex.net",
+      OSU_REDIRECT_URI: "https://mania-editor.noahcraft01.workers.dev/auth/osu/callback",
+      SUPABASE_URL: "https://splqsxhwdusjeqthinxz.supabase.co",
+      SUPABASE_STORAGE_FALLBACK: "false",
+      SUPABASE_STORAGE_ALLOWANCE_BYTES: "1073741824",
+      R2_STORAGE_ALLOWANCE_BYTES: "10737418240",
+      MAX_ASSET_BYTES: "62914560",
+      ...DISCORD_OFF,
+      CLIENT_SECRET: "client-secret",
+      SUPABASE_SERVICE_ROLE_KEY: "service-role-key",
+      SUPABASE_JWT_SECRET: "jwt-secret",
+      COOKIE_SECRET: "cookie-secret",
+    };
+  }
+
+  const json = (value: unknown, status = 200) =>
+    new Response(JSON.stringify(value), { status, headers: { "Content-Type": "application/json" } });
+
+  const signRequest = (paths: string[]) =>
+    new Request("https://worker.test/storage/projects/signed-urls", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ paths }),
+    });
+
+  it("signs files of several projects with one access check, the same link all hour", async () => {
+    const fetchMock = vi.fn(async () => json([projectA]));
+    vi.stubGlobal("fetch", fetchMock);
+    const paths = [`${projectA}/${sha}.jpg`, `${projectB}/${sha}.jpg`];
+
+    const first = await handleStorageRoute(signRequest(paths), new URL("https://worker.test/storage/projects/signed-urls"), env(), async () => auth);
+    const second = await handleStorageRoute(signRequest(paths), new URL("https://worker.test/storage/projects/signed-urls"), env(), async () => auth);
+
+    const a = (await first?.json()) as { urls: Record<string, string> };
+    const b = (await second?.json()) as { urls: Record<string, string> };
+    expect(Object.keys(a.urls)).toEqual([`${projectA}/${sha}.jpg`]);
+    expect(a.urls).toEqual(b.urls);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(String((fetchMock.mock.calls[0] as unknown[])[0])).toContain("/rpc/viewable_projects");
+  });
+
+  it("checks each project on its own before migration 0051", async () => {
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.includes("viewable_projects")) return json({ code: "PGRST202" }, 404);
+      const { pid } = JSON.parse(String(init?.body)) as { pid: string };
+      return json(pid === projectB);
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    const response = await handleStorageRoute(
+      signRequest([`${projectA}/${sha}.jpg`, `${projectB}/${sha}.jpg`]),
+      new URL("https://worker.test/storage/projects/signed-urls"),
+      env(),
+      async () => auth,
+    );
+    const { urls } = (await response?.json()) as { urls: Record<string, string> };
+    expect(Object.keys(urls)).toEqual([`${projectB}/${sha}.jpg`]);
+  });
+
+  it("lets browsers keep a hash-named project file, but not other private files", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => json(true)));
+    const object = (key: string) => ({
+      key,
+      size: 3,
+      httpEtag: '"etag"',
+      body: new Blob(["mp3"]).stream(),
+      writeHttpMetadata(headers: Headers) {
+        headers.set("Content-Type", "audio/mpeg");
+        headers.set("Cache-Control", "private, no-store");
+      },
+    });
+    const bucket = { get: vi.fn(async (key: string) => object(key)) } as unknown as R2Bucket;
+    const get = (path: string) => {
+      const request = new Request(`https://worker.test/storage/projects/${projectA}/${path}`);
+      return handleStorageRoute(request, new URL(request.url), env(bucket), async () => auth);
+    };
+
+    const hashed = await get(`${sha}.mp3`);
+    expect(hashed?.status).toBe(200);
+    expect(hashed?.headers.get("Cache-Control")).toBe("private, max-age=31536000, immutable");
+    const named = await get("song.mp3");
+    expect(named?.headers.get("Cache-Control")).toBe("private, no-store");
+  });
+
+  it("keeps a published link's chart file when pruning", async () => {
+    const keys = [`${owner}/testslug/rnew12345/chart.json.gz`, `${owner}/testslug/chart.json.gz`];
+    const deleted: string[] = [];
+    const bucket = {
+      async list() {
+        return { objects: keys.map((key) => ({ key, size: 1 })), truncated: false };
+      },
+      async delete(batch: string[]) {
+        deleted.push(...batch);
+      },
+    } as unknown as R2Bucket;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () =>
+        json([
+          {
+            owner,
+            audio_path: null,
+            audio_paths: {},
+            bg_path: null,
+            card_path: null,
+            data_path: `${owner}/testslug/rnew12345/chart.json.gz`,
+          },
+        ]),
+      ),
+    );
+    const request = new Request("https://worker.test/storage/shared/testslug?prune=true", { method: "DELETE" });
+    const response = await handleStorageRoute(request, new URL(request.url), env(bucket), async () => auth);
+    expect(response?.status).toBe(200);
+    expect(deleted).toEqual([`${owner}/testslug/chart.json.gz`]);
+  });
+});

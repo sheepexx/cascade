@@ -247,8 +247,10 @@ export function WelcomeModal({
     };
   }, [localProjects]);
 
+  // Keyed on the account's id: a refreshed session needn't load the list again.
+  const userId = user?.id ?? null;
   useEffect(() => {
-    if (!open || !user) {
+    if (!open || !userId) {
       setProjects(null);
       setCloudThumbs({});
       return;
@@ -275,7 +277,7 @@ export function WelcomeModal({
     return () => {
       cancelled = true;
     };
-  }, [open, user, t]);
+  }, [open, userId, t]);
 
   const owned = user
     ? browse(

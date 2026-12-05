@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { CollabInbox, isOwnMessage } from "./collabInbox";
+import { CollabInbox, isOwnMessage, readSaveNotice } from "./collabInbox";
 
 const ACCOUNT = "user-1";
 const note = { id: "n1", column: 0, startTime: 1000 };
@@ -76,5 +76,27 @@ describe("CollabInbox", () => {
     inbox.accept(message, ACCOUNT);
     inbox.reset();
     expect(inbox.accept(message, ACCOUNT)).not.toBeNull();
+  });
+});
+
+describe("readSaveNotice", () => {
+  it("reads the revision a collaborator's or the database's notice names", () => {
+    expect(readSaveNotice({ revision: 7, mutationId: "m1", updatedBy: "u1", _clientId: "tab-a" })).toEqual({
+      revision: 7,
+      mutationId: "m1",
+      updatedBy: "u1",
+    });
+    expect(readSaveNotice({ payload: { revision: "12", mutationId: "m2" } })).toEqual({
+      revision: 12,
+      mutationId: "m2",
+      updatedBy: null,
+    });
+  });
+
+  it("leaves the revision unknown for an older build's bare notice", () => {
+    expect(readSaveNotice({ _from: ACCOUNT, _clientId: "tab-b" }).revision).toBeNull();
+    expect(readSaveNotice(null).revision).toBeNull();
+    expect(readSaveNotice({ revision: -1 }).revision).toBeNull();
+    expect(readSaveNotice({ revision: 1.5 }).revision).toBeNull();
   });
 });

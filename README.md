@@ -398,6 +398,16 @@ Apply the SQL files in `supabase/migrations` in numeric order when updating the
 database. [docs/R2_STORAGE.md](docs/R2_STORAGE.md) covers asset storage in
 Cloudflare R2.
 
+`0052_projects_out_of_realtime.sql` is the exception: apply it a few days after
+the release that ships `0051_resource_usage.sql`, once the web and desktop apps
+from that release are in use. Earlier builds still follow saves through
+Postgres Changes on `projects` until then.
+
+Develop against a Supabase project of your own rather than the live one. The
+dev server saves, subscribes and (under React's development mode) mounts every
+effect twice, and all of it counts against the live project's egress and log
+quotas.
+
 Migrations `0041_social.sql` and `0042_mapping_activity.sql` add profiles,
 friends, messages and mapping time. Apply them, deploy the Worker (it serves
 osu! profile data at `/osu/...` with the app's existing client credentials),

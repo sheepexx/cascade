@@ -163,11 +163,45 @@ export async function startBackend(port = 0): Promise<Backend> {
     }
   };
 
-  /** Postgres Changes for projects: one UPDATE per new revision. */
+  /**
+   * Broadcasts the database sent with realtime.send (a save's doc.saved,
+   * migration 0051): each goes to every window joined to its topic that may
+   * read it, as Realtime delivers them.
+   */
+  let lastDatabaseMessage = 0;
+  const announceDatabaseBroadcasts = async () => {
+    const { rows } = await db.db.query<{ id: number; topic: string; event: string; payload: Json }>(
+      `select id::int as id, topic, event, payload from realtime.messages
+        where id > $1 and event is not null order by id`,
+      [lastDatabaseMessage],
+    );
+    for (const row of rows) {
+      lastDatabaseMessage = row.id;
+      for (const connection of connections.values()) {
+        if (connection.joined.get(row.topic)?.kind !== "realtime") continue;
+        if (!(await realtimeAllows(connection.userId, row.topic, false))) continue;
+        push(connection, { type: "broadcast", topic: row.topic, body: { event: row.event, payload: row.payload } });
+      }
+    }
+  };
+
+  /**
+   * Postgres Changes for projects: one UPDATE per new revision, while the
+   * table is in the publication (migration 0052 takes it out).
+   */
   const announceProjectChanges = async () => {
+    await announceDatabaseBroadcasts();
+    const published = await db.db.query(
+      `select 1 from pg_publication_tables
+        where pubname = 'supabase_realtime' and schemaname = 'public' and tablename = 'projects'`,
+    );
     const { rows } = await db.db.query<{ id: string; revision: number; last_mutation_id: string | null; updated_by: string | null }>(
       "select id, revision::int as revision, last_mutation_id, updated_by from public.projects",
     );
+    if (!published.rows.length) {
+      revisions = new Map(rows.map((row) => [row.id, row.revision]));
+      return;
+    }
     for (const row of rows) {
       if (revisions.get(row.id) === row.revision) continue;
       const known = revisions.has(row.id);
@@ -246,6 +280,8 @@ export async function startBackend(port = 0): Promise<Backend> {
       "select id, revision::int as revision from public.projects",
     );
     revisions = new Map(rows.map((row) => [row.id, row.revision]));
+    const last = await db.db.query<{ id: number }>("select coalesce(max(id), 0)::int as id from realtime.messages");
+    lastDatabaseMessage = last.rows[0]?.id ?? 0;
   };
 
   const rpc = async (userId: string | null, fn: string, args: Record<string, unknown>) => {

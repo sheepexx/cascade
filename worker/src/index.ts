@@ -6,7 +6,13 @@ import {
   type WorkerEnv,
 } from "./storage";
 import { handleSocialRoute } from "./social";
-import { fetchSessionUser, handleAuthRoute, mintSupabaseToken, sessionUid } from "./auth";
+import {
+  fetchSessionUser,
+  handleAuthRoute,
+  mintSupabaseToken,
+  sessionUid,
+  type SessionUser,
+} from "./auth";
 import { cors, json, resolveAllowedOrigin } from "./http";
 import { handleDiscordRoute, syncContributorRole } from "./discord/interactions";
 import { sharedMapDescription } from "./sharePage";
@@ -76,7 +82,7 @@ async function route(
         appToken: () => appAccessToken(env),
         callerOsuId: async () => {
           const uid = await sessionUid(req, env);
-          return uid ? ((await fetchSessionUser(env, uid).catch(() => null))?.osu_id ?? null) : null;
+          return uid ? ((await recentSessionUser(env, uid).catch(() => null))?.osu_id ?? null) : null;
         },
         json: (body, status) => json(body, status, env),
         ctx,
@@ -186,13 +192,40 @@ async function handleBeatmapLookup(
   return json({ error: "beatmap not found" }, 404, env);
 }
 
+/**
+ * The calling account for storage and profile lookups. Opening a map asks
+ * for many files in a row; each Worker instance looks the account up at most
+ * once a minute rather than once per file. Signing in, refreshing a session
+ * and changing an account always ask the database.
+ */
+const ACCOUNT_CACHE_MS = 60_000;
+const ACCOUNT_CACHE_MAX = 500;
+const recentAccounts = new Map<string, { user: SessionUser; until: number }>();
+
+export async function recentSessionUser(env: WorkerEnv, uid: string): Promise<SessionUser | null> {
+  const key = `${env.SUPABASE_URL}|${uid}`;
+  const now = Date.now();
+  const hit = recentAccounts.get(key);
+  if (hit && hit.until > now) return hit.user;
+  const user = await fetchSessionUser(env, uid);
+  recentAccounts.delete(key);
+  if (user) {
+    if (recentAccounts.size >= ACCOUNT_CACHE_MAX) {
+      const oldest = recentAccounts.keys().next().value;
+      if (oldest !== undefined) recentAccounts.delete(oldest);
+    }
+    recentAccounts.set(key, { user, until: now + ACCOUNT_CACHE_MS });
+  }
+  return user;
+}
+
 async function storageAuthContext(
   req: Request,
   env: WorkerEnv,
 ): Promise<StorageAuthContext | null> {
   const uid = await sessionUid(req, env);
   if (!uid) return null;
-  const user = await fetchSessionUser(env, uid);
+  const user = await recentSessionUser(env, uid);
   if (!user) return null;
   return {
     uid,

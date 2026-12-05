@@ -124,6 +124,47 @@ test.describe("concurrent saves", () => {
   });
 });
 
+test.describe("saves that wait for a pause in editing", () => {
+  test("an edit made just before opening another map still reaches the cloud", async ({ browser }) => {
+    const ids = await seed();
+    const other = (
+      await backend<{ id: string }>("/__test/project", { owner: ids.owner, data: chart([note("x1", 0, 500)]) })
+    ).id;
+    const alice = await openClient(browser, { user: ids.owner, name: "alice", project: ids.project });
+    await alice.call("moveNote", "n1", { startTime: 1100 });
+    // No pause for the save: the other map opens at once.
+    await alice.call("openProject", other);
+    await expect.poll(async () => (await alice.notes()).map((n) => n.id)).toEqual(["x1"]);
+    await expect
+      .poll(async () => (await savedChart(ids.project)).data.difficulties[0].notes[0].startTime)
+      .toBe(1100);
+  });
+
+  test("an edit made just before the map is replaced still reaches the cloud", async ({ browser }) => {
+    const ids = await seed();
+    const alice = await openClient(browser, { user: ids.owner, name: "alice", project: ids.project });
+    await alice.call("moveNote", "n1", { startTime: 1200 });
+    await alice.call("closeProject");
+    await expect
+      .poll(async () => (await savedChart(ids.project)).data.difficulties[0].notes[0].startTime)
+      .toBe(1200);
+  });
+
+  test("editing without a pause still saves within the longest wait", async ({ browser }) => {
+    const ids = await seed();
+    const alice = await openClient(browser, { user: ids.owner, name: "alice", project: ids.project });
+    const started = Date.now();
+    let time = 1000;
+    // A move every half second never leaves the 1.5 s pause a save waits for.
+    while ((await savedChart(ids.project)).revision === 0) {
+      expect(Date.now() - started).toBeLessThan(9_000);
+      time += 10;
+      await alice.call("moveNote", "n1", { startTime: time });
+      await alice.page.waitForTimeout(500);
+    }
+  });
+});
+
 test.describe("collaborative undo", () => {
   test("undo keeps a later move by someone else, and undoes the user's own edits normally", async ({ browser }) => {
     const ids = await seed();

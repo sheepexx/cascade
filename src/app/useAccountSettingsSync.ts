@@ -13,6 +13,12 @@ import type { AppSettings, HitsoundSkinSource, ViewState } from "../types";
 import { normalizeAppSettings } from "./appSettings";
 
 /**
+ * Settings save this long after the last change, so dragging a slider or
+ * scrolling the zoom makes one save; leaving the tab saves at once.
+ */
+const SETTINGS_SAVE_DELAY_MS = 2_500;
+
+/**
  * Keeps a signed-in user's settings, view, volume, language and hitsound
  * source in their account: loaded once on sign-in (or seeded from this device
  * the first time), then saved a moment after each change.
@@ -52,6 +58,8 @@ export function useAccountSettingsSync({
   const lastCloudSettingsRef = useRef<string | null>(null);
   const accountSettingsSaveQueueRef = useRef<Promise<void>>(Promise.resolve());
   const accountSettingsSaveVersionRef = useRef(0);
+  /** The save waiting for its delay, run early when the tab is left. */
+  const pendingSettingsSaveRef = useRef<(() => void) | null>(null);
 
   const accountSettings = useMemo<AccountSettings>(
     () => ({
@@ -126,7 +134,10 @@ export function useAccountSettingsSync({
     const serialized = JSON.stringify(accountSettings);
     if (serialized === lastCloudSettingsRef.current) return;
     const version = ++accountSettingsSaveVersionRef.current;
-    const id = window.setTimeout(() => {
+    const timer: { id?: number } = {};
+    const run = () => {
+      window.clearTimeout(timer.id);
+      if (pendingSettingsSaveRef.current === run) pendingSettingsSaveRef.current = null;
       setAccountSyncStatus("syncing");
       setAccountSyncError(null);
       const save = accountSettingsSaveQueueRef.current
@@ -156,9 +167,27 @@ export function useAccountSettingsSync({
           );
           setAccountSyncStatus("error");
         });
-    }, 800);
-    return () => window.clearTimeout(id);
+    };
+    timer.id = window.setTimeout(run, SETTINGS_SAVE_DELAY_MS);
+    pendingSettingsSaveRef.current = run;
+    return () => {
+      window.clearTimeout(timer.id);
+      if (pendingSettingsSaveRef.current === run) pendingSettingsSaveRef.current = null;
+    };
   }, [authUser?.id, accountSettings, authUserRef]);
+
+  useEffect(() => {
+    const flush = () => pendingSettingsSaveRef.current?.();
+    const onVisibility = () => {
+      if (document.visibilityState === "hidden") flush();
+    };
+    document.addEventListener("visibilitychange", onVisibility);
+    window.addEventListener("pagehide", flush);
+    return () => {
+      document.removeEventListener("visibilitychange", onVisibility);
+      window.removeEventListener("pagehide", flush);
+    };
+  }, []);
 
   return {
     accountSyncError,

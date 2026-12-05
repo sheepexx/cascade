@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import type { RealtimeChannel, SupabaseClient } from "@supabase/supabase-js";
 import { getSupabase, getSupabaseToken } from "../lib/supabase";
 import type { CollabOp } from "../lib/ops";
-import { CollabInbox, isOwnMessage } from "../lib/collabInbox";
+import { CollabInbox, isOwnMessage, readSaveNotice, type SaveNotice } from "../lib/collabInbox";
 import {
   aggregatePresencePeers,
   type PresencePeer,
@@ -34,6 +34,18 @@ async function restBroadcast(
   if (!response.ok) throw new Error(t("lib.broadcastFailed", { status: response.status }));
 }
 
+/**
+ * Tells a map's collaborators about a save made after this window left the
+ * map's channel, so they load it without waiting for their own next save.
+ */
+export function announceSave(projectId: string, saved: SaveNotice): Promise<void> {
+  return restBroadcast(projectId, "doc.bump", {
+    revision: saved.revision,
+    mutationId: saved.mutationId,
+    updatedBy: saved.updatedBy,
+  });
+}
+
 export type Peer = PresencePeer;
 
 export type CollabStatus = "idle" | "connecting" | "connected" | "error";
@@ -52,16 +64,21 @@ export type AssetChange = {
   sha256: string | null;
 };
 
-export type ProjectSyncChange = {
-  revision: number | null;
-  mutationId: string | null;
-  updatedBy: string | null;
-};
+export type ProjectSyncChange = SaveNotice;
 
 type Me = { id: string; username: string; avatar: string | null };
 
+/** A changed difficulty is sent at once; any other change at most this often. */
 const PRESENCE_SEND_MS = 800;
+/**
+ * The playhead alone moves all the time while the song plays. Peers draw it
+ * on the whole song's overview, where a few seconds' step doesn't show, and
+ * every send reaches every window on the map.
+ */
+const PLAYHEAD_SEND_MS = 2_500;
 const LEAVE_GRACE_MS = 12_000;
+/** Reconnects back off up to this, with jitter so windows don't retry together. */
+const RECONNECT_MAX_MS = 60_000;
 
 export function colorForId(id: string): string {
   let h = 0;
@@ -107,6 +124,8 @@ export function useCollab(opts: {
   meRef.current = me;
   const peersRef = useRef<Map<string, Peer>>(new Map());
   const lastPresenceSendRef = useRef(0);
+  /** The fields as last sent, so an unchanged playhead isn't sent again. */
+  const lastSentPresenceRef = useRef<PresenceFields | null>(null);
   const projectIdRef = useRef(projectId);
   projectIdRef.current = projectId;
   const sendQueueRef = useRef<Promise<void>>(Promise.resolve());
@@ -117,6 +136,23 @@ export function useCollab(opts: {
   const updateStatus = (next: CollabStatus) => {
     statusRef.current = next;
     setStatus(next);
+  };
+
+  /** Sends this window's presence as it stands now. */
+  const pushPresence = (activeChannel: RealtimeChannel) => {
+    const currentMe = meRef.current;
+    if (!currentMe) return;
+    lastPresenceSendRef.current = Date.now();
+    lastSentPresenceRef.current = { ...presenceRef.current };
+    void activeChannel.track({
+      id: currentMe.id,
+      username: currentMe.username,
+      avatar: currentMe.avatar,
+      color: colorForId(currentMe.id),
+      sessionId: sessionIdRef.current,
+      updatedAt: Date.now(),
+      ...presenceRef.current,
+    } satisfies TrackedPresence);
   };
 
   useEffect(() => {
@@ -130,13 +166,15 @@ export function useCollab(opts: {
     updateStatus("connecting");
     inboxRef.current?.reset();
     peersRef.current.clear();
+    lastSentPresenceRef.current = null;
     setPeers([]);
-    const myColor = colorForId(me.id);
 
     let disposed = false;
     let channel: RealtimeChannel | null = null;
     let syncChannel: RealtimeChannel | null = null;
     let reconnectTimer: number | undefined;
+    /** A reconnect that came due while the tab was hidden waits to be shown. */
+    let reconnectWhenVisible = false;
     let attempt = 0;
     let presenceInitialized = false;
     const leaveTimers = new Map<string, number>();
@@ -162,31 +200,15 @@ export function useCollab(opts: {
       );
     };
 
-    const presencePayload = (): TrackedPresence | null => {
-      const currentMe = meRef.current;
-      if (!currentMe) return null;
-      return {
-        id: currentMe.id,
-        username: currentMe.username,
-        avatar: currentMe.avatar,
-        color: myColor,
-        sessionId: sessionIdRef.current,
-        updatedAt: Date.now(),
-        ...presenceRef.current,
-      };
-    };
     const shouldTrack = () =>
       !disposed &&
       !invisibleRef.current &&
       document.visibilityState === "visible" &&
       statusRef.current === "connected";
-    const trackPresence = (force = false) => {
+    const trackPresence = () => {
       const activeChannel = channelRef.current;
-      const payload = presencePayload();
-      if (!activeChannel || !payload || !shouldTrack()) return;
-      if (!force && Date.now() - lastPresenceSendRef.current < PRESENCE_SEND_MS) return;
-      lastPresenceSendRef.current = Date.now();
-      void activeChannel.track(payload);
+      if (!activeChannel || !shouldTrack()) return;
+      pushPresence(activeChannel);
     };
     const syncPresence = (ch: RealtimeChannel) => {
       const next = aggregatePresencePeers(ch.presenceState<TrackedPresence>(), me.id);
@@ -208,12 +230,19 @@ export function useCollab(opts: {
 
     let client: SupabaseClient | null = null;
     const scheduleReconnect = () => {
-      if (disposed || reconnectTimer !== undefined) return;
-      const delay = Math.min(1000 * 2 ** attempt, 15_000);
+      if (disposed || reconnectTimer !== undefined || reconnectWhenVisible) return;
+      const ceiling = Math.min(1000 * 2 ** attempt, RECONNECT_MAX_MS);
+      const delay = ceiling / 2 + Math.random() * (ceiling / 2);
       attempt += 1;
       updateStatus(attempt >= 5 ? "error" : "connecting");
       reconnectTimer = window.setTimeout(() => {
         reconnectTimer = undefined;
+        // Nobody is looking: try again once the tab is shown, which then
+        // checks the saved revision and picks up anything missed.
+        if (document.visibilityState === "hidden") {
+          reconnectWhenVisible = true;
+          return;
+        }
         connect();
       }, delay);
     };
@@ -257,9 +286,15 @@ export function useCollab(opts: {
         const op = inboxRef.current?.accept(payload, meRef.current?.id ?? null);
         if (op) onRemoteOpRef.current(op);
       });
+      // A collaborator's save, and the database's own notice of every save
+      // (migration 0051). Both name the revision, so a window that already
+      // has it loads nothing; this window's own saves are skipped by id.
       ch.on("broadcast", { event: "doc.bump" }, ({ payload }) => {
         if (own(payload)) return;
-        onRefreshRef.current();
+        onRefreshRef.current(readSaveNotice(payload));
+      });
+      ch.on("broadcast", { event: "doc.saved" }, ({ payload }) => {
+        onRefreshRef.current(readSaveNotice(payload));
       });
       ch.on("broadcast", { event: "notice" }, ({ payload }) => {
         const p = payload as {
@@ -275,7 +310,9 @@ export function useCollab(opts: {
         if (nextStatus === "SUBSCRIBED") {
           attempt = 0;
           updateStatus("connected");
-          trackPresence(true);
+          trackPresence();
+          // Anything saved while this window wasn't listening. Without a
+          // revision this asks only for the current one before loading.
           onRefreshRef.current();
         } else if (
           nextStatus === "CHANNEL_ERROR" ||
@@ -297,36 +334,14 @@ export function useCollab(opts: {
     const connectDurableSync = () => {
       const supabase = client;
       if (disposed || !supabase || syncChannel) return;
+      // Saves are announced on the project channel (doc.bump and the
+      // database's doc.saved) rather than through Postgres Changes on the
+      // projects table, which would send every window the whole saved
+      // chart after every save only for it to read the revision.
       const ch = supabase
         .channel(`project-sync:${projectId}`, {
           config: { private: true },
         })
-        .on(
-          "postgres_changes",
-          {
-            event: "UPDATE",
-            schema: "public",
-            table: "projects",
-            filter: `id=eq.${projectId}`,
-          },
-          (payload) => {
-            const row = payload.new as Record<string, unknown>;
-            const rawRevision = row.revision;
-            onRefreshRef.current({
-              revision:
-                typeof rawRevision === "number"
-                  ? rawRevision
-                  : typeof rawRevision === "string" && /^\d+$/.test(rawRevision)
-                    ? Number(rawRevision)
-                    : null,
-              mutationId:
-                typeof row.last_mutation_id === "string"
-                  ? row.last_mutation_id
-                  : null,
-              updatedBy: typeof row.updated_by === "string" ? row.updated_by : null,
-            });
-          },
-        )
         .on(
           "postgres_changes",
           {
@@ -340,6 +355,10 @@ export function useCollab(opts: {
               string,
               unknown
             >;
+            // Realtime can't filter deletions by map and sends them with only
+            // the row's key: one names no file of this map, and a replaced
+            // file arrives as its own insert anyway.
+            if (payload.eventType === "DELETE" && typeof row.filename !== "string") return;
             const kind = row.kind === "audio" || row.kind === "bg" ? row.kind : null;
             onAssetChangeRef.current?.({
               event: payload.eventType,
@@ -365,10 +384,15 @@ export function useCollab(opts: {
     };
 
     const onVisibilityChange = () => {
+      if (document.visibilityState === "visible" && reconnectWhenVisible) {
+        reconnectWhenVisible = false;
+        connect();
+        return;
+      }
       const activeChannel = channelRef.current;
       if (!activeChannel || statusRef.current !== "connected") return;
       if (document.visibilityState === "visible" && !invisibleRef.current) {
-        trackPresence(true);
+        trackPresence();
       } else {
         void activeChannel.untrack();
       }
@@ -409,18 +433,7 @@ export function useCollab(opts: {
     if (opts.invisible && !wasInvisible) {
       void activeChannel.untrack();
     } else if (!opts.invisible && wasInvisible && document.visibilityState === "visible") {
-      const currentMe = meRef.current;
-      if (!currentMe) return;
-      lastPresenceSendRef.current = Date.now();
-      void activeChannel.track({
-        id: currentMe.id,
-        username: currentMe.username,
-        avatar: currentMe.avatar,
-        color: colorForId(currentMe.id),
-        sessionId: sessionIdRef.current,
-        updatedAt: Date.now(),
-        ...presenceRef.current,
-      } satisfies TrackedPresence);
+      pushPresence(activeChannel);
     }
   }, [opts.invisible, projectId]);
 
@@ -463,8 +476,12 @@ export function useCollab(opts: {
       _seq: opSequenceRef.current,
     });
   };
-  const sendRefresh = () => {
+  /** Tells collaborators a save went through, naming its revision. */
+  const sendRefresh = (saved?: SaveNotice | null) => {
     sendBroadcast("doc.bump", {
+      ...(saved?.revision != null
+        ? { revision: saved.revision, mutationId: saved.mutationId, updatedBy: saved.updatedBy }
+        : {}),
       _from: meRef.current?.id,
       _clientId: sessionIdRef.current,
     });
@@ -479,34 +496,34 @@ export function useCollab(opts: {
       _clientId: sessionIdRef.current,
     });
   };
+  /**
+   * Updates this window's presence. Only what changed since the last send
+   * goes out: a paused playhead sends nothing, a playing one every few
+   * seconds, and a difficulty switch at once. The caller's regular calls
+   * carry the last value out once the wait is over.
+   */
   const updatePresence = (fields: PresenceFields) => {
-    const previous = presenceRef.current;
-    const diffChanged =
-      fields.activeDiffId !== undefined && fields.activeDiffId !== previous.activeDiffId;
-    presenceRef.current = { ...previous, ...fields };
+    presenceRef.current = { ...presenceRef.current, ...fields };
     const activeChannel = channelRef.current;
-    const currentMe = meRef.current;
     if (
       !activeChannel ||
-      !currentMe ||
+      !meRef.current ||
       invisibleRef.current ||
       document.visibilityState !== "visible" ||
       statusRef.current !== "connected"
     ) {
       return;
     }
-    if (diffChanged || Date.now() - lastPresenceSendRef.current >= PRESENCE_SEND_MS) {
-      lastPresenceSendRef.current = Date.now();
-      void activeChannel.track({
-        id: currentMe.id,
-        username: currentMe.username,
-        avatar: currentMe.avatar,
-        color: colorForId(currentMe.id),
-        sessionId: sessionIdRef.current,
-        updatedAt: Date.now(),
-        ...presenceRef.current,
-      } satisfies TrackedPresence);
-    }
+    const now = presenceRef.current;
+    const sent = lastSentPresenceRef.current ?? {};
+    const diffChanged = now.activeDiffId !== sent.activeDiffId;
+    const cursorChanged =
+      now.cursorTimeMs !== sent.cursorTimeMs || now.cursorColumn !== sent.cursorColumn;
+    const playheadChanged = now.playheadMs !== sent.playheadMs;
+    if (!diffChanged && !cursorChanged && !playheadChanged) return;
+    const wait = diffChanged ? 0 : cursorChanged ? PRESENCE_SEND_MS : PLAYHEAD_SEND_MS;
+    if (Date.now() - lastPresenceSendRef.current < wait) return;
+    pushPresence(activeChannel);
   };
 
   return { status, peers, sendOp, sendRefresh, updatePresence, sendNotice };

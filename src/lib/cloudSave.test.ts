@@ -14,6 +14,8 @@ type Result = { data?: unknown; error?: { code?: string; message: string } | nul
 const calls: { kind: string; name: string; args: unknown }[] = [];
 let rpcResults: Record<string, Result[]> = {};
 let tableResults: Result[] = [];
+/** The files the project's manifest already names, for the upload check. */
+let storedPaths: string[] = [];
 
 function next(list: Result[] | undefined): Result {
   const result = list?.shift();
@@ -33,6 +35,10 @@ function query(table: string) {
   }
   builder.then = (resolve: (value: Result) => void, reject: (error: unknown) => void) => {
     calls.push({ kind: "table", name: table, args: steps });
+    if (table === "project_assets") {
+      resolve({ data: storedPaths.map((storage_path) => ({ storage_path })), error: null });
+      return;
+    }
     try {
       resolve(next(tableResults));
     } catch (error) {
@@ -55,6 +61,7 @@ vi.mock("./supabase", () => ({
 }));
 
 const uploads: string[] = [];
+let signedUrls: Record<string, string> = {};
 vi.mock("./storage", () => ({
   uploadProjectAsset: async (_id: string, path: string) => {
     uploads.push(path);
@@ -62,7 +69,9 @@ vi.mock("./storage", () => ({
   deleteProjectAsset: async () => {},
   deleteProjectWithAssets: async () => {},
   downloadProjectAsset: async () => new Blob(),
-  createProjectAssetUrls: async () => ({}),
+  downloadSignedAsset: async () => new Blob(),
+  createProjectAssetUrls: async (paths: string[]) =>
+    Object.fromEntries(paths.filter((path) => signedUrls[path]).map((path) => [path, signedUrls[path]])),
 }));
 
 const { RevisionConflictError, saveProjectCloud, saveProjectDataCloud } = await import("./cloud");
@@ -89,7 +98,15 @@ beforeEach(() => {
   uploads.length = 0;
   rpcResults = {};
   tableResults = [];
+  storedPaths = [];
+  signedUrls = {};
+  vi.unstubAllGlobals();
 });
+
+const sha256 = async (text: string) =>
+  [...new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text)))]
+    .map((b) => b.toString(16).padStart(2, "0"))
+    .join("");
 
 describe("saveProjectDataCloud", () => {
   it("sends the revision the chart was edited from", async () => {
@@ -158,7 +175,50 @@ describe("saveProjectCloud over an existing project", () => {
       expectedRevision: 3,
     });
     expect(saved).toEqual({ id: PROJECT, revision: 4 });
-    expect(calls[0].args).toMatchObject({ p_expected_revision: 3 });
+    expect(calls.find((call) => call.name === "save_project_with_assets")?.args).toMatchObject({
+      p_expected_revision: 3,
+    });
+    expect(uploads).toHaveLength(1);
+  });
+
+  it("doesn't upload a file the map already has, once it's confirmed still there", async () => {
+    const path = `${PROJECT}/${await sha256("x")}.mp3`;
+    storedPaths = [path];
+    signedUrls = { [path]: "https://worker.test/signed" };
+    const head = vi.fn(async () => new Response(null, { status: 200 }));
+    vi.stubGlobal("fetch", head);
+    rpcResults.save_project_with_assets = [{ data: [{ obsolete_path: null, revision: 4 }] }];
+    await saveProjectCloud({
+      ownerId: "u",
+      projectId: PROJECT,
+      data: data(),
+      audioFiles: audio,
+      bgFiles: [],
+      expectedRevision: 3,
+    });
+    expect(uploads).toHaveLength(0);
+    expect(head).toHaveBeenCalledWith("https://worker.test/signed", { method: "HEAD" });
+    const manifest = calls.find((call) => call.name === "save_project_with_assets")?.args as {
+      p_assets: { storage_path: string }[];
+    };
+    expect(manifest.p_assets.map((asset) => asset.storage_path)).toEqual([path]);
+  });
+
+  it("uploads a skipped file again when it was deleted while saving", async () => {
+    const path = `${PROJECT}/${await sha256("x")}.mp3`;
+    storedPaths = [path];
+    signedUrls = { [path]: "https://worker.test/signed" };
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(null, { status: 404 })));
+    rpcResults.save_project_with_assets = [{ data: [{ obsolete_path: null, revision: 4 }] }];
+    await saveProjectCloud({
+      ownerId: "u",
+      projectId: PROJECT,
+      data: data(),
+      audioFiles: audio,
+      bgFiles: [],
+      expectedRevision: 3,
+    });
+    expect(uploads).toEqual([path]);
   });
 
   it("turns a refused save into a RevisionConflictError", async () => {

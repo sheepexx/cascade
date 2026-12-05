@@ -35,6 +35,40 @@ export function isOwnMessage(
   return typeof _from === "string" && _from === me.userId;
 }
 
+/** What a save notice says about the save it announces. */
+export type SaveNotice = {
+  revision: number | null;
+  mutationId: string | null;
+  updatedBy: string | null;
+};
+
+/**
+ * Reads a save notice: a collaborator's `doc.bump` or the database's own
+ * `doc.saved` (migration 0051). Either names the revision it saved, so a
+ * window already at that revision fetches nothing. Builds older than that
+ * send `doc.bump` without one; then the revision is null and the receiver
+ * checks the cloud's revision before loading anything.
+ */
+export function readSaveNotice(payload: unknown): SaveNotice {
+  let fields = typeof payload === "object" && payload !== null ? (payload as Record<string, unknown>) : {};
+  // Tolerate the database's payload arriving nested one level down.
+  if (fields.revision === undefined && typeof fields.payload === "object" && fields.payload !== null) {
+    fields = fields.payload as Record<string, unknown>;
+  }
+  const raw = fields.revision;
+  const revision =
+    typeof raw === "number" && Number.isSafeInteger(raw) && raw >= 0
+      ? raw
+      : typeof raw === "string" && /^\d{1,15}$/.test(raw)
+        ? Number(raw)
+        : null;
+  return {
+    revision,
+    mutationId: typeof fields.mutationId === "string" ? fields.mutationId : null,
+    updatedBy: typeof fields.updatedBy === "string" ? fields.updatedBy : null,
+  };
+}
+
 /**
  * Filters incoming edit broadcasts: drops this window's own echoes, anything
  * that is not a well-formed op, a message seen before (Realtime and the REST

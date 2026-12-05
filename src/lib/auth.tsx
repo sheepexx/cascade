@@ -110,6 +110,37 @@ type AuthState = {
 
 const WORKER = import.meta.env.VITE_WORKER_URL;
 const REFRESH_MS = 50 * 60 * 1000;
+/**
+ * Coming back to the window checks the session again only once the last
+ * check is this old, or when the database token is about to run out: an
+ * alt-tab to osu! and back is not a reason to ask.
+ */
+const FOCUS_CHECK_MS = 5 * 60 * 1000;
+const TOKEN_RENEW_BEFORE_MS = 10 * 60 * 1000;
+
+/** When a database token runs out, from its own claims; null when it can't be read. */
+function tokenExpiry(token: string | null | undefined): number | null {
+  if (!token) return null;
+  try {
+    const part = token.split(".")[1];
+    if (!part) return null;
+    const claims = JSON.parse(atob(part.replace(/-/g, "+").replace(/_/g, "/"))) as { exp?: unknown };
+    return typeof claims.exp === "number" ? claims.exp * 1000 : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * The account as the Worker describes it. A refresh that finds nothing
+ * changed keeps the same object, so everything keyed on the user (channels,
+ * inbox, project list) doesn't start over.
+ */
+function sameUser(a: AuthUser | null, b: AuthUser | null): boolean {
+  if (a === b) return true;
+  if (!a || !b) return false;
+  return JSON.stringify(a) === JSON.stringify(b);
+}
 const SESSION_TOKEN_KEY = "mania-editor:session-token";
 
 let memorySessionToken: string | null = null;
@@ -155,6 +186,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   // what the browser round trip was for.
   const desktopPendingRef = useRef<PendingAuth | null>(null);
 
+  /** When the session was last confirmed, and when its database token runs out. */
+  const lastCheckRef = useRef(0);
+  const tokenExpiresRef = useRef<number | null>(null);
   const refresh = useCallback(async () => {
     try {
       const stored = readSessionToken();
@@ -180,7 +214,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         storeSessionToken(null);
       }
       setSupabaseToken(data.user ? data.supabaseToken ?? null : null);
-      setUser(data.user ? { ...data.user, osu_id: data.user.osu_id ?? null } : null);
+      tokenExpiresRef.current = data.user ? tokenExpiry(data.supabaseToken) : null;
+      lastCheckRef.current = Date.now();
+      const next = data.user ? { ...data.user, osu_id: data.user.osu_id ?? null } : null;
+      setUser((prev) => (sameUser(prev, next) ? prev : next));
     } catch {
       // A temporary network failure is not a logout. Keep the last verified
       // session and retry on the next focus/refresh interval.
@@ -368,7 +405,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       if (userRef.current) void refresh();
     }, REFRESH_MS);
     const onFocus = () => {
-      if (userRef.current) void refresh();
+      if (!userRef.current) return;
+      const now = Date.now();
+      const expires = tokenExpiresRef.current;
+      const due =
+        now - lastCheckRef.current >= FOCUS_CHECK_MS ||
+        (expires !== null && expires - now <= TOKEN_RENEW_BEFORE_MS);
+      if (due) void refresh();
     };
     window.addEventListener("focus", onFocus);
     return () => {

@@ -122,7 +122,43 @@ export async function deleteProjectAsset(
   );
 }
 
+/** The most files one request for signed links names; more go in several. */
+const SIGNED_URL_BATCH = 200;
+
+/**
+ * Links to project files that work without a session for about an hour.
+ * The same file gets the same link within the hour, so the browser's cache
+ * can serve it again. Files of several projects go in one request.
+ */
 export async function createProjectAssetUrls(
+  paths: string[],
+): Promise<Record<string, string>> {
+  const unique = [...new Set(paths.filter(Boolean))];
+  if (!unique.length) return {};
+  try {
+    const urls: Record<string, string> = {};
+    for (let start = 0; start < unique.length; start += SIGNED_URL_BATCH) {
+      const result = await workerJson<{ urls: Record<string, string> }>(
+        "/storage/projects/signed-urls",
+        {
+          method: "POST",
+          headers: {
+            ...sessionAuthHeaders(),
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify({ paths: unique.slice(start, start + SIGNED_URL_BATCH) }),
+        },
+      );
+      Object.assign(urls, result.urls);
+    }
+    return urls;
+  } catch {
+    // A Worker from before the combined route: one request per project.
+    return createProjectAssetUrlsPerProject(unique);
+  }
+}
+
+async function createProjectAssetUrlsPerProject(
   paths: string[],
 ): Promise<Record<string, string>> {
   const grouped = new Map<string, string[]>();
@@ -150,6 +186,13 @@ export async function createProjectAssetUrls(
     }),
   );
   return Object.fromEntries(entries.flat());
+}
+
+/** Downloads a file through a signed link from createProjectAssetUrls. */
+export async function downloadSignedAsset(url: string): Promise<Blob> {
+  const response = await fetch(url);
+  if (!response.ok) throw await responseError(response);
+  return response.blob();
 }
 
 export async function deleteProjectWithAssets(projectId: string): Promise<void> {

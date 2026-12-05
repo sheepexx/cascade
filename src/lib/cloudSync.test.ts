@@ -4,7 +4,7 @@ import type { CloudChartSnapshot, CloudProjectData } from "./cloud";
 import { RevisionConflictError } from "./cloud";
 import { InvalidChartDataError } from "./chartValidation";
 import { mergeCharts, type MergeableChart } from "./chartMerge";
-import { CloudSync, normalizedChart, type Persist } from "./cloudSync";
+import { CloudSync, normalizedChart, saveCapturedCopy, type Persist } from "./cloudSync";
 import { applyOp, type NoteOp } from "./ops";
 
 /** The cloud copy, with the same rule as migration 0038: a save names its revision. */
@@ -232,6 +232,41 @@ describe("CloudSync with two windows", () => {
     expect(load).not.toHaveBeenCalled();
   });
 
+  it("checks the revision before loading the chart for a notice without one", async () => {
+    const cloud = new FakeCloud(startingData([a, b]));
+    const loadRevision = vi.fn(async () => cloud.revision);
+    const load = vi.spyOn(cloud, "load");
+    let chart: MergeableChart = normalizedChart(clone(cloud.data));
+    const sync = new CloudSync(
+      {
+        read: () => ({ chart, extra: { activeId: "d1", view: DEFAULT_VIEW, bgScope: "mapset" }, editVersion: 0 }),
+        apply: ({ merged }) => {
+          chart = merged;
+        },
+        keepLocalCopy: async () => {},
+      },
+      () => cloud.load(),
+      loadRevision,
+    );
+    sync.reset(chart, cloud.revision, 0);
+
+    await sync.refresh();
+    expect(loadRevision).toHaveBeenCalledTimes(1);
+    expect(load).not.toHaveBeenCalled();
+
+    cloud.data = { ...cloud.data, difficulties: [{ ...cloud.data.difficulties[0], notes: [a] }] };
+    cloud.revision += 1;
+    await sync.refresh();
+    expect(load).toHaveBeenCalledTimes(1);
+    expect(chart.difficulties[0].notes).toEqual([a]);
+    expect(sync.revision).toBe(cloud.revision);
+
+    // A notice that names its revision needs neither request.
+    await sync.refresh({ revision: cloud.revision, mutationId: null });
+    expect(loadRevision).toHaveBeenCalledTimes(2);
+    expect(load).toHaveBeenCalledTimes(1);
+  });
+
   it("drops work queued for a map that was closed", async () => {
     const { cloud, alice } = twoWindows();
     alice.edit(move(a, 1100));
@@ -239,5 +274,39 @@ describe("CloudSync with two windows", () => {
     alice.sync.reset(null, null);
     await expect(pending).rejects.toThrow();
     expect(cloud.saves).toBe(0);
+  });
+});
+
+describe("saveCapturedCopy", () => {
+  it("saves a closed map's captured copy without touching the editor", async () => {
+    const { cloud, alice } = twoWindows();
+    alice.edit(move(a, 1100));
+    const captured = alice.sync.capture();
+    const stamp = await saveCapturedCopy(captured, cloud.persist, () => cloud.load());
+    expect(stamp?.revision).toBe(1);
+    expect(reopen(cloud)[0].startTime).toBe(1100);
+  });
+
+  it("merges a collaborator's newer save instead of overwriting it", async () => {
+    const { cloud, alice, bob } = twoWindows();
+    bob.edit(move(b, 2200));
+    await bob.save();
+    alice.edit(move(a, 1100));
+    const captured = alice.sync.capture();
+    const before = alice.notes();
+    await saveCapturedCopy(captured, cloud.persist, () => cloud.load());
+    expect(reopen(cloud)).toEqual([{ ...a, startTime: 1100 }, { ...b, startTime: 2200 }]);
+    // The editor's copy is left as it was: the map is closed.
+    expect(alice.notes()).toBe(before);
+  });
+
+  it("saves nothing when the cloud already has every captured edit", async () => {
+    const { cloud, alice } = twoWindows();
+    alice.edit(move(a, 1100));
+    const captured = alice.sync.capture();
+    await alice.save();
+    const saves = cloud.saves;
+    expect(await saveCapturedCopy(captured, cloud.persist, () => cloud.load())).toBeNull();
+    expect(cloud.saves).toBe(saves);
   });
 });

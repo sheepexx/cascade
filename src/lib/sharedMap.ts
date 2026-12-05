@@ -48,7 +48,10 @@ type SharedRow = {
   title: string;
   artist: string;
   creator: string;
-  data: SharedMapData;
+  /** Left out when the chart is read from its published file instead. */
+  data?: SharedMapData | null;
+  /** The published chart file (migration 0051). */
+  data_path?: string | null;
   audio_path: string | null;
   audio_paths: Record<string, string> | null;
   bg_path: string | null;
@@ -141,6 +144,64 @@ export type PublishParams = {
   slug?: string | null;
 };
 
+/** The chart's file in the link's folder: gzip where the browser can make it. */
+export async function chartFile(data: SharedMapData): Promise<{ name: string; blob: Blob }> {
+  const json = JSON.stringify(data);
+  if (typeof CompressionStream !== "undefined") {
+    try {
+      const stream = new Blob([json]).stream().pipeThrough(new CompressionStream("gzip"));
+      const gz = await new Response(stream).blob();
+      return { name: "chart.json.gz", blob: new Blob([gz], { type: "application/octet-stream" }) };
+    } catch {
+      // Fall through to the plain file.
+    }
+  }
+  return { name: "chart.json", blob: new Blob([json], { type: "application/octet-stream" }) };
+}
+
+function looksLikeSharedMapData(value: unknown): value is SharedMapData {
+  if (!value || typeof value !== "object") return false;
+  const data = value as Partial<SharedMapData>;
+  return (
+    !!data.meta &&
+    typeof data.meta === "object" &&
+    Array.isArray(data.difficulties) &&
+    Array.isArray(data.timingPoints)
+  );
+}
+
+/**
+ * Reads a published chart file. Files never change once uploaded (a new
+ * version goes in its own folder), so the browser and Cloudflare cache them.
+ */
+async function fetchChartFile(path: string): Promise<SharedMapData> {
+  const url = getSharedAssetUrl(path);
+  if (!url) throw new Error("no chart file");
+  return readChartFile(path, await fetch(url));
+}
+
+/** The chart in a published file's response; `path` says whether it is gzip. */
+export async function readChartFile(path: string, response: Response): Promise<SharedMapData> {
+  if (!response.ok || !response.body) throw new Error(`chart file ${response.status}`);
+  let parsed: unknown;
+  if (path.endsWith(".gz")) {
+    if (typeof DecompressionStream === "undefined") throw new Error("gzip unsupported");
+    parsed = await new Response(response.body.pipeThrough(new DecompressionStream("gzip"))).json();
+  } else {
+    parsed = await response.json();
+  }
+  if (!looksLikeSharedMapData(parsed)) throw new Error("chart file unreadable");
+  return parsed;
+}
+
+function missingColumn(error: { code?: string; message: string }, column: string): boolean {
+  return (
+    error.code === "42703" ||
+    error.code === "PGRST204" ||
+    new RegExp(`\\b${column}\\b`, "i").test(error.message)
+  );
+}
+
 function extensionOf(name: string, fallback: string): string {
   const dot = name.lastIndexOf(".");
   const ext = dot >= 0 ? name.slice(dot + 1).toLowerCase() : "";
@@ -201,6 +262,11 @@ export async function publishSharedMap(params: PublishParams): Promise<string> {
       ? await put(`bg.${extensionOf(background.name, "jpg")}`, background.blob)
       : null;
     const cardPath = card ? await put("card.png", card) : null;
+    // The page reads the chart from this file, cached like the song, rather
+    // than from the database on every visit. `data` is still written for
+    // pages from before the file existed.
+    const chart = await chartFile(data);
+    const dataPath = await put(chart.name, chart.blob);
 
     const summary = summarise(data);
     const fields = {
@@ -220,23 +286,31 @@ export async function publishSharedMap(params: PublishParams): Promise<string> {
       asset_count: uploaded.length,
       asset_bytes: uploaded.reduce((sum, asset) => sum + asset.bytes, 0),
     };
-    if (updating) {
-      const { data: rows, error } = await supabase
-        .from("shared_maps")
-        .update({ ...fields, project_id: projectId, updated_at: new Date().toISOString() })
-        .eq("slug", slug)
-        .select("slug");
-      if (error) throw new Error(error.message);
-      if (!rows?.length) throw new Error(t("share.updateFailed"));
-    } else {
+    const write = async (withChartFile: boolean) => {
+      const row = withChartFile ? { ...fields, data_path: dataPath } : fields;
+      if (updating) {
+        const { data: rows, error } = await supabase
+          .from("shared_maps")
+          .update({ ...row, project_id: projectId, updated_at: new Date().toISOString() })
+          .eq("slug", slug)
+          .select("slug");
+        if (error) return error;
+        if (!rows?.length) throw new Error(t("share.updateFailed"));
+        return null;
+      }
       const { error } = await supabase.from("shared_maps").insert({
         slug,
         project_id: projectId,
         owner: ownerId,
-        ...fields,
+        ...row,
       });
-      if (error) throw new Error(error.message);
-    }
+      return error;
+    };
+    let error = await write(true);
+    // Before migration 0051 the row has nowhere to name the file; the page
+    // reads `data` as it always has.
+    if (error && missingColumn(error, "data_path")) error = await write(false);
+    if (error) throw new Error(error.message);
   } catch (error) {
     // A new link takes its files with it; an update leaves the live version
     // and removes only what it had uploaded.
@@ -248,25 +322,40 @@ export async function publishSharedMap(params: PublishParams): Promise<string> {
   return slug;
 }
 
+const SHARED_COLUMNS =
+  "slug,owner,title,artist,creator,audio_path,audio_paths,bg_path,card_path,key_counts,star_rating,length_ms,bpm,note_count,views,created_at";
+
+/**
+ * A published map. The chart comes from its published file when the link
+ * has one, so a visit reads only the row's few fields from the database;
+ * links from before that, or a file that can't be read, use `data`.
+ */
 export async function loadSharedMap(slug: string): Promise<SharedMap | null> {
   const supabase = await getSupabase();
-  const { data, error } = await supabase
-    .from("shared_maps")
-    .select(
-      "slug,owner,title,artist,creator,data,audio_path,audio_paths,bg_path,card_path,key_counts,star_rating,length_ms,bpm,note_count,views,created_at",
-    )
-    .eq("slug", slug)
-    .maybeSingle();
+  const select = (columns: string) =>
+    supabase.from("shared_maps").select(columns).eq("slug", slug).maybeSingle();
+  let { data, error } = await select(`${SHARED_COLUMNS},data_path`);
+  if (error && missingColumn(error, "data_path")) {
+    ({ data, error } = await select(`${SHARED_COLUMNS},data`));
+  }
   if (error) throw new Error(error.message);
   if (!data) return null;
-  const row = data as SharedRow;
+  const row = data as unknown as SharedRow;
+  let chart = row.data ?? null;
+  if (!chart && row.data_path) chart = await fetchChartFile(row.data_path).catch(() => null);
+  if (!chart) {
+    const full = await select("data");
+    if (full.error) throw new Error(full.error.message);
+    chart = (full.data as unknown as { data?: SharedMapData } | null)?.data ?? null;
+    if (!chart) return null;
+  }
   return {
     slug: row.slug,
     owner: row.owner,
     title: row.title,
     artist: row.artist,
     creator: row.creator,
-    data: row.data,
+    data: chart,
     audioUrl: publicUrl(row.audio_path),
     audioUrls: publicAudioUrls(row.audio_paths),
     backgroundUrl: publicUrl(row.bg_path),

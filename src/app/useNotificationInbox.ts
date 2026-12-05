@@ -15,6 +15,44 @@ import { subscribeSupabase } from "../lib/supabase";
 import { playUiSound } from "../lib/uiSounds";
 
 /**
+ * Realtime keeps the inbox live, so coming back to the window reloads it
+ * only when the last load is this old (a safety net for missed events).
+ */
+const INBOX_STALE_MS = 2 * 60 * 1000;
+/** Several changes in a row (marking all read, a burst of messages) load once. */
+const INBOX_RELOAD_DEBOUNCE_MS = 400;
+
+const NOTIFICATION_KEYS = [
+  "id",
+  "recipient",
+  "kind",
+  "title",
+  "body",
+  "project_id",
+  "actor",
+  "actor_username",
+  "actor_avatar_url",
+  "action_url",
+  "read_at",
+  "created_at",
+] as const satisfies readonly (keyof InboxNotification)[];
+
+/** A changed row from Realtime, merged over the one the inbox shows. */
+export function mergeNotificationRow(
+  current: InboxNotification,
+  row: Record<string, unknown>,
+): InboxNotification {
+  const next: Record<string, unknown> = { ...current };
+  for (const key of NOTIFICATION_KEYS) {
+    if (key in row) next[key] = row[key];
+  }
+  return next as InboxNotification;
+}
+
+const newestFirst = (a: InboxNotification, b: InboxNotification) =>
+  a.created_at < b.created_at ? 1 : a.created_at > b.created_at ? -1 : 0;
+
+/**
  * The signed-in user's notification inbox and the invite toasts that pop up
  * when someone shares a map with them, both kept live over Realtime.
  */
@@ -39,6 +77,11 @@ export function useNotificationInbox({
     null,
   );
   const inviteNoticeProjectsRef = useRef<Set<string>>(new Set());
+  const notificationsRef = useRef(notifications);
+  notificationsRef.current = notifications;
+  const lastLoadRef = useRef(0);
+  const reloadTimerRef = useRef<number | undefined>(undefined);
+  const authUserId = authUser?.id ?? null;
 
   const addInviteNotice = useCallback(async (
     projectId: string,
@@ -102,6 +145,7 @@ export function useNotificationInbox({
     try {
       const rows = await listNotifications();
       if (authUserRef.current?.id !== userId) return;
+      lastLoadRef.current = Date.now();
       setNotifications(rows);
       setNotificationsError(null);
     } catch (error) {
@@ -113,22 +157,23 @@ export function useNotificationInbox({
     }
   }, [authUserRef]);
 
+  // Keyed on the account's id: a refreshed session is the same inbox.
   useEffect(() => {
-    if (!authUser) {
+    if (!authUserId) {
       setInvites([]);
       inviteNoticeProjectsRef.current.clear();
       return;
     }
     return subscribeSupabase((supabase) =>
       supabase
-        .channel(`invites:${authUser.id}`)
+        .channel(`invites:${authUserId}`)
         .on(
           "postgres_changes",
           {
             event: "INSERT",
             schema: "public",
             table: "project_collaborators",
-            filter: `user_id=eq.${authUser.id}`,
+            filter: `user_id=eq.${authUserId}`,
           },
           (payload) => {
             const pid = (payload.new as { project_id?: string })?.project_id;
@@ -137,56 +182,103 @@ export function useNotificationInbox({
         )
         .subscribe(),
     );
-  }, [authUser, addInviteNotice]);
+  }, [authUserId, addInviteNotice]);
 
   useEffect(() => {
-    if (!authUser) {
+    if (!authUserId) {
       setNotifications([]);
       setNotificationsError(null);
       setNotificationsLoading(false);
       return;
     }
 
+    const scheduleReload = () => {
+      window.clearTimeout(reloadTimerRef.current);
+      reloadTimerRef.current = window.setTimeout(
+        () => void refreshNotifications(),
+        INBOX_RELOAD_DEBOUNCE_MS,
+      );
+    };
+
     void refreshNotifications();
+    let joined = false;
     const unsubscribe = subscribeSupabase((supabase) =>
       supabase
-        .channel(`notification-inbox:${authUser.id}`)
+        .channel(`notification-inbox:${authUserId}`)
         .on(
           "postgres_changes",
           {
             event: "*",
             schema: "public",
             table: "notifications",
-            filter: `recipient=eq.${authUser.id}`,
+            filter: `recipient=eq.${authUserId}`,
           },
           (payload) => {
-            void refreshNotifications();
-            if (payload.eventType !== "INSERT") return;
-            const notification = payload.new as Partial<InboxNotification>;
-            if (
-              notification.kind === "invite" &&
-              notification.project_id &&
-              notification.id
-            ) {
-              void addInviteNotice(notification.project_id, notification.id);
+            // The event carries the row (replica identity full), so a read,
+            // an edit or a dismissal changes the list in place; only a new
+            // notice, or one the list doesn't have, loads it again.
+            if (payload.eventType === "INSERT") {
+              scheduleReload();
+              const notification = payload.new as Partial<InboxNotification>;
+              if (
+                notification.kind === "invite" &&
+                notification.project_id &&
+                notification.id
+              ) {
+                void addInviteNotice(notification.project_id, notification.id);
+              }
+              return;
             }
+            if (payload.eventType === "DELETE") {
+              // Realtime can't filter deletions by recipient, so one may be
+              // someone else's; only a row this list has is removed.
+              const id = (payload.old as { id?: unknown })?.id;
+              if (typeof id !== "string" || !notificationsRef.current.some((item) => item.id === id)) {
+                return;
+              }
+              setNotifications((prev) => prev.filter((item) => item.id !== id));
+              return;
+            }
+            const row = payload.new as Record<string, unknown>;
+            const id = typeof row?.id === "string" ? row.id : null;
+            if (!id || !notificationsRef.current.some((item) => item.id === id)) {
+              scheduleReload();
+              return;
+            }
+            if (row.dismissed_at) {
+              setNotifications((prev) => prev.filter((item) => item.id !== id));
+              return;
+            }
+            setNotifications((prev) =>
+              prev
+                .map((item) => (item.id === id ? mergeNotificationRow(item, row) : item))
+                .sort(newestFirst),
+            );
           },
         )
-        .subscribe(),
+        .subscribe((status) => {
+          // A rejoin after a dropped connection may have missed changes.
+          if (status !== "SUBSCRIBED") return;
+          if (joined) scheduleReload();
+          joined = true;
+        }),
     );
 
-    const refreshOnFocus = () => void refreshNotifications();
-    const refreshWhenVisible = () => {
-      if (document.visibilityState === "visible") void refreshNotifications();
+    const refreshIfStale = () => {
+      if (Date.now() - lastLoadRef.current >= INBOX_STALE_MS) void refreshNotifications();
     };
-    window.addEventListener("focus", refreshOnFocus);
+    const refreshWhenVisible = () => {
+      if (document.visibilityState === "visible") refreshIfStale();
+    };
+    window.addEventListener("focus", refreshIfStale);
     document.addEventListener("visibilitychange", refreshWhenVisible);
     return () => {
-      window.removeEventListener("focus", refreshOnFocus);
+      window.clearTimeout(reloadTimerRef.current);
+      window.removeEventListener("focus", refreshIfStale);
       document.removeEventListener("visibilitychange", refreshWhenVisible);
       unsubscribe();
     };
-  }, [authUser, addInviteNotice, refreshNotifications]);
+  }, [authUserId, addInviteNotice, refreshNotifications]);
 
   const markInboxNotificationRead = useCallback(
     (id: string) => {

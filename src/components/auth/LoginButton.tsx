@@ -15,6 +15,8 @@ const WORKER = import.meta.env.VITE_WORKER_URL;
 const MENU_EXIT_MS = MOTION.exit;
 const COVER_KEY = "mania-editor:osu-cover";
 const COVER_DELAY_MS = 700;
+/** osu! accounts whose cover was asked for since this page loaded. */
+const coverCheckedFor = new Set<number>();
 
 let coverCache: { osuId: number; url: string } | null = null;
 const preloaded = new Set<string>();
@@ -96,13 +98,15 @@ export function AccountControl({
     return () => window.clearTimeout(id);
   }, [open, mounted]);
 
+  const userId = user?.id ?? null;
+  const userOsuId = user?.osu_id ?? null;
   useEffect(() => {
-    if (!user) {
+    if (!userId) {
       setCover(null);
       return;
     }
     // Covers come from osu!; an account without osu! keeps the plain header.
-    const osuId = user.osu_id;
+    const osuId = userOsuId;
     if (osuId === null) {
       setCover(null);
       return;
@@ -112,7 +116,8 @@ export function AccountControl({
       setCover(cached);
       preloadCover(cached);
     }
-    if (!WORKER) return;
+    // A cover changes rarely: once a page load is enough to notice.
+    if (!WORKER || (cached && coverCheckedFor.has(osuId))) return;
 
     let cancelled = false;
     const timer = window.setTimeout(() => {
@@ -123,6 +128,7 @@ export function AccountControl({
         .then((r) => (r.ok ? r.json() : null))
         .then((data: { cover_url?: string | null } | null) => {
           const url = data?.cover_url;
+          if (data) coverCheckedFor.add(osuId);
           if (cancelled || !url) return;
           storeCachedCover(osuId, url);
           setCover(url);
@@ -135,7 +141,7 @@ export function AccountControl({
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, [user]);
+  }, [userId, userOsuId]);
 
   useEffect(() => {
     if (!open) return;
