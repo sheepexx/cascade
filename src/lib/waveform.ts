@@ -3,12 +3,19 @@ export type WaveformOverlayPeaks = {
   bucketMs: number;
 };
 
+/**
+ * Scales the buckets so the loudest one fills the lane. Measuring against the
+ * 95th percentile instead cut every louder bucket off at full height, and a
+ * loud, heavily compressed song came out as one solid block.
+ */
 function normalizedPeaks(peaks: Float32Array): Float32Array {
-  const sorted = Float32Array.from(peaks).sort();
-  const reference = sorted[Math.floor(sorted.length * 0.95)] || 1;
-  if (reference <= 0) return peaks;
+  let loudest = 0;
   for (let i = 0; i < peaks.length; i++) {
-    peaks[i] = Math.min(1, peaks[i] / reference);
+    if (peaks[i] > loudest) loudest = peaks[i];
+  }
+  if (loudest <= 0) return peaks;
+  for (let i = 0; i < peaks.length; i++) {
+    peaks[i] /= loudest;
   }
   return peaks;
 }

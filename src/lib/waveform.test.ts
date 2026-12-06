@@ -11,6 +11,16 @@ describe("computeWaveformPeaks", () => {
     expect(Array.from(peaks)).toEqual([1, 0.5]);
   });
 
+  it("scales to the loudest bucket without cutting anything off", () => {
+    // A loud song: every bucket at half volume but one spike at full.
+    const samples = new Float32Array(100 * 4).fill(0.5);
+    samples.fill(1, 40, 44);
+    const peaks = computeWaveformPeaks(samples, 100, 4);
+    expect(peaks[10]).toBe(1);
+    expect(peaks[50]).toBeCloseTo(0.5);
+    expect(peaks.filter((value) => value === 1)).toHaveLength(1);
+  });
+
   it("handles empty and short channels", () => {
     expect(Array.from(computeWaveformPeaks(new Float32Array(), 3))).toEqual([
       0, 0, 0,
