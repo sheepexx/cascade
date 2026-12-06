@@ -11,6 +11,14 @@ import {
 import { useTapTempo } from "../../hooks/useTapTempo";
 import { useMetronome } from "../../hooks/useMetronome";
 import { formatTime, sortedPoints } from "../../lib/timing";
+import { catchPastedText } from "../../lib/pasteText";
+import {
+  copyTimingPoints,
+  lastTimingCopy,
+  parseTimingPointsText,
+  placeTimingPoints,
+} from "../../lib/timingClipboard";
+import { playUiSound } from "../../lib/uiSounds";
 import { detectBpmFromBuffer, type BpmDetection } from "../../lib/bpmDetect";
 import { Modal } from "../ui/Modal";
 import {
@@ -64,6 +72,18 @@ const CARD = "border-t border-white/[0.06] pt-4 first:border-t-0 first:pt-0 [[ro
 const LABEL = "text-xs font-semibold text-slate-200";
 
 type Pane = "points" | "bpm";
+type PointTab = "red" | "green" | "all";
+
+/** A field that takes typed text, where Ctrl+A, C and V belong to the text. */
+function isTextField(target: EventTarget | null): boolean {
+  const el = target as HTMLElement | null;
+  if (!el) return false;
+  if (el.isContentEditable || el.tagName === "TEXTAREA" || el.tagName === "SELECT") return true;
+  return (
+    el.tagName === "INPUT" &&
+    !["checkbox", "radio", "button", "range"].includes((el as HTMLInputElement).type)
+  );
+}
 
 export const TimingModal = memo(function TimingModal({
   open,
@@ -95,17 +115,41 @@ export const TimingModal = memo(function TimingModal({
     null,
   );
   const [detectApplied, setDetectApplied] = useState(false);
-  const [pointTab, setPointTab] = useState<"red" | "green">("red");
+  const [pointTab, setPointTab] = useState<PointTab>("red");
   const [expandedPointId, setExpandedPointId] = useState<string | null>(null);
   const [selectedPointIds, setSelectedPointIds] = useState<Set<string>>(
     new Set(),
   );
   const [selectedPointShift, setSelectedPointShift] = useState(0);
   const [markerShift, setMarkerShift] = useState(0);
+  /** The list of points, which takes the editing keys while focus is in it. */
+  const listRef = useRef<HTMLDivElement>(null);
+  /** Where a Shift+click range starts: the row last clicked on its own. */
+  const anchorRef = useRef<string | null>(null);
+  const timingPointsRef = useRef(timingPoints);
+  timingPointsRef.current = timingPoints;
+  const [copiedCount, setCopiedCount] = useState(() => lastTimingCopy().length);
+  const [notice, setNotice] = useState<string | null>(null);
 
   useEffect(() => {
     onSelectionChange?.(selectedPointIds);
   }, [selectedPointIds, onSelectionChange]);
+
+  // Points that are gone (deleted, or a paste undone) leave the selection.
+  useEffect(() => {
+    setSelectedPointIds((selected) => {
+      if (!selected.size) return selected;
+      const present = new Set(timingPoints.map((p) => p.id));
+      const kept = new Set([...selected].filter((id) => present.has(id)));
+      return kept.size === selected.size ? selected : kept;
+    });
+  }, [timingPoints]);
+
+  useEffect(() => {
+    if (!notice) return;
+    const id = window.setTimeout(() => setNotice(null), 2500);
+    return () => window.clearTimeout(id);
+  }, [notice]);
 
   useEffect(() => {
     setDetection(null);
@@ -145,7 +189,11 @@ export const TimingModal = memo(function TimingModal({
       )
         return;
       e.preventDefault();
-      if (tag !== "BODY") t?.blur();
+      // Space on a focused button would press it as well. In the list of
+      // points, focus goes back to the list, so its keys still work.
+      const list = listRef.current;
+      if (list && t && list.contains(t)) list.focus({ preventScroll: true });
+      else if (tag !== "BODY") t?.blur();
       onToggle();
     };
     window.addEventListener("keydown", onKey);
@@ -174,9 +222,10 @@ export const TimingModal = memo(function TimingModal({
 
   const points = sortedPoints(timingPoints);
   const reds = points.filter((p) => p.uninherited);
-  const visiblePoints = points.filter((p) =>
-    pointTab === "red" ? p.uninherited : !p.uninherited,
-  );
+  const visiblePoints =
+    pointTab === "all"
+      ? points
+      : points.filter((p) => (pointTab === "red" ? p.uninherited : !p.uninherited));
   const firstRed = reds[0] ?? null;
   const meter = Math.max(
     1,
@@ -238,6 +287,120 @@ export const TimingModal = memo(function TimingModal({
       else next.add(id);
       return next;
     });
+
+  /**
+   * A click toggles one point; Shift+click adds every point in the list
+   * between it and the last point clicked on its own.
+   */
+  const selectPoint = (id: string, range: boolean) => {
+    const from = anchorRef.current
+      ? visiblePoints.findIndex((p) => p.id === anchorRef.current)
+      : -1;
+    const to = visiblePoints.findIndex((p) => p.id === id);
+    if (range && from >= 0 && to >= 0) {
+      const [a, b] = from < to ? [from, to] : [to, from];
+      setSelectedPointIds((selected) => {
+        const next = new Set(selected);
+        for (let i = a; i <= b; i++) next.add(visiblePoints[i].id);
+        return next;
+      });
+      return;
+    }
+    anchorRef.current = id;
+    togglePointSelection(id);
+  };
+
+  const copySelectedPoints = (sound: "copy" | "cut" = "copy"): boolean => {
+    const chosen = points.filter((p) => selectedPointIds.has(p.id));
+    if (!chosen.length) return false;
+    copyTimingPoints(chosen);
+    setCopiedCount(chosen.length);
+    setNotice(t("timing.copiedPoints", { count: chosen.length }));
+    playUiSound(sound);
+    return true;
+  };
+
+  /**
+   * Adds copies of the points with the earliest on the playhead. A pasted
+   * point replaces one of its kind already at its time, so pasting a run of
+   * SV over itself does not stack it twice.
+   */
+  const pastePoints = (source: readonly TimingPoint[]) => {
+    if (!source.length) {
+      setNotice(t("timing.nothingToPaste"));
+      return;
+    }
+    const placed = placeTimingPoints(source, Math.round(getCurrentTime()));
+    const replaced = (p: TimingPoint) =>
+      placed.some((q) => q.uninherited === p.uninherited && Math.abs(q.time - p.time) < 0.5);
+    onTimingPoints([...timingPointsRef.current.filter((p) => !replaced(p)), ...placed]);
+    setSelectedPointIds(new Set(placed.map((p) => p.id)));
+    anchorRef.current = null;
+    setExpandedPointId(null);
+    setPointTab(
+      placed.every((p) => p.uninherited)
+        ? "red"
+        : placed.every((p) => !p.uninherited)
+          ? "green"
+          : "all",
+    );
+    setNotice(t("timing.pastedPoints", { count: placed.length }));
+    playUiSound("paste");
+  };
+
+  /** Ctrl+V: timing lines on the clipboard, from here or a .osu file, else the last copy here. */
+  const pasteFromKeyboard = () => {
+    void catchPastedText().then((text) => {
+      const fromText = text ? parseTimingPointsText(text) : [];
+      pastePoints(fromText.length ? fromText : lastTimingCopy());
+    });
+  };
+
+  /** Deletes the selected points, keeping the first uninherited one if all would go. */
+  const deleteSelectedPoints = () => {
+    const current = timingPointsRef.current;
+    const doomed = new Set(selectedPointIds);
+    if (!current.some((p) => p.uninherited && !doomed.has(p.id))) {
+      const keep = sortedPoints(current).find((p) => p.uninherited);
+      if (keep) doomed.delete(keep.id);
+    }
+    if (!current.some((p) => doomed.has(p.id))) return;
+    onTimingPoints(current.filter((p) => !doomed.has(p.id)));
+    setSelectedPointIds(new Set());
+    setExpandedPointId(null);
+    anchorRef.current = null;
+  };
+
+  /**
+   * With focus in the list, select all, copy, cut, paste and delete work on
+   * timing points, and the editor behind never sees those keys, so they
+   * cannot reach the notes. Undo, seeking and the rest still go through.
+   */
+  const onListKeyDown = (e: React.KeyboardEvent) => {
+    if (e.altKey || isTextField(e.target)) return;
+    const mod = e.ctrlKey || e.metaKey;
+    const key = e.key.toLowerCase();
+    if (mod && !e.shiftKey && key === "a") {
+      e.preventDefault();
+      setSelectedPointIds(new Set(visiblePoints.map((p) => p.id)));
+    } else if (mod && !e.shiftKey && key === "c") {
+      e.preventDefault();
+      copySelectedPoints();
+    } else if (mod && !e.shiftKey && key === "x") {
+      e.preventDefault();
+      if (copySelectedPoints("cut")) deleteSelectedPoints();
+    } else if (mod && !e.shiftKey && key === "v") {
+      // Left to the browser, so the paste brings the clipboard's text
+      // without a permission prompt.
+      pasteFromKeyboard();
+    } else if (!mod && (e.key === "Delete" || e.key === "Backspace")) {
+      e.preventDefault();
+      if (selectedPointIds.size) deleteSelectedPoints();
+    } else {
+      return;
+    }
+    e.stopPropagation();
+  };
 
   const shiftSelectedPoints = (delta: number) => {
     if (!delta || !selectedPointIds.size) return;
@@ -328,9 +491,17 @@ export const TimingModal = memo(function TimingModal({
       footer={
         pane === "points" ? (
           <>
-            <span className="mr-auto self-center text-[11px] text-slate-500">
-              {t("timing.addedAtPlayhead")}
+            <span
+              className={`mr-auto self-center text-[11px] ${notice ? "text-slate-300" : "text-slate-500"}`}
+              aria-live="polite"
+            >
+              {notice ?? t("timing.addedAtPlayhead")}
             </span>
+            {copiedCount > 0 && (
+              <Button onClick={() => pastePoints(lastTimingCopy())} data-no-uisound="">
+                {t("timing.pasteHere", { count: copiedCount })}
+              </Button>
+            )}
             <Button onClick={addRed}>{t("timing.addUninherited")}</Button>
             <Button variant="accent" onClick={addGreen}>
               {t("timing.addInherited")}
@@ -451,12 +622,21 @@ export const TimingModal = memo(function TimingModal({
               </section>
             )}
 
+            {/* Focusable: a click anywhere in the list moves focus here, so
+                Ctrl+A, C, X, V and Delete work on timing points, not notes. */}
+            <div
+              ref={listRef}
+              tabIndex={-1}
+              onKeyDown={onListKeyDown}
+              className="flex flex-col gap-4 outline-none"
+            >
             <SegmentedControl
               size="sm"
               value={pointTab}
               onChange={(kind) => {
                 setPointTab(kind);
                 setExpandedPointId(null);
+                anchorRef.current = null;
               }}
               options={[
                 { value: "red", label: t("timing.uninheritedTab", { count: reds.length }) },
@@ -464,20 +644,29 @@ export const TimingModal = memo(function TimingModal({
                   value: "green",
                   label: t("timing.inheritedTab", { count: points.length - reds.length }),
                 },
+                { value: "all", label: t("timing.allTab", { count: points.length }) },
               ]}
             />
 
             <p className="text-xs leading-snug text-slate-500">
               {pointTab === "red"
                 ? t("timing.uninheritedHint")
-                : t("timing.inheritedHint")}
+                : pointTab === "green"
+                  ? t("timing.inheritedHint")
+                  : t("timing.allHint")}{" "}
+              {t("timing.selectionKeys")}
             </p>
 
-            {selectedPointIds.size > 0 && (
+            {/* Always there, so selecting the first point does not push the
+                rows down under the pointer before a Shift+click. */}
+            {visiblePoints.length > 0 && (
               <div className="flex flex-wrap items-center gap-2 rounded-md bg-white/[0.04] px-3 py-2 text-xs text-slate-300 ring-1 ring-inset ring-white/[0.07]">
-                <span className="font-medium">
-                  {t("editor.selected", { count: selectedPointIds.size })}
+                <span className={selectedPointIds.size ? "font-medium" : "text-slate-500"}>
+                  {selectedPointIds.size
+                    ? t("editor.selected", { count: selectedPointIds.size })
+                    : t("timing.noneSelected")}
                 </span>
+                <div className={`contents ${selectedPointIds.size ? "" : "invisible"}`}>
                 <Nudges onNudge={shiftSelectedPoints} />
                 <NumberInput
                   value={selectedPointShift}
@@ -498,6 +687,9 @@ export const TimingModal = memo(function TimingModal({
                 >
                   {t("timing.shift")}
                 </Button>
+                <Button size="sm" onClick={() => copySelectedPoints()} data-no-uisound="">
+                  {t("timing.copy")}
+                </Button>
                 <button
                   type="button"
                   onClick={() => setSelectedPointIds(new Set())}
@@ -505,13 +697,18 @@ export const TimingModal = memo(function TimingModal({
                 >
                   {t("timing.clear")}
                 </button>
+                </div>
               </div>
             )}
 
             <div className="flex flex-col gap-1">
               {visiblePoints.length === 0 ? (
                 <p className="px-3 py-6 text-center text-xs text-slate-500">
-                  {pointTab === "red" ? t("timing.noUninherited") : t("timing.noInherited")}
+                  {pointTab === "red"
+                    ? t("timing.noUninherited")
+                    : pointTab === "green"
+                      ? t("timing.noInherited")
+                      : t("timing.noPoints")}
                 </p>
               ) : (
                 visiblePoints.map((p, i) => (
@@ -524,7 +721,7 @@ export const TimingModal = memo(function TimingModal({
                     onExpand={() =>
                       setExpandedPointId((id) => (id === p.id ? null : p.id))
                     }
-                    onSelect={() => togglePointSelection(p.id)}
+                    onSelect={(range) => selectPoint(p.id, range)}
                     canDelete={!(p.uninherited && reds.length <= 1)}
                     onUpdate={(patch) => update(p.id, patch)}
                     onDelete={() => remove(p.id)}
@@ -533,6 +730,7 @@ export const TimingModal = memo(function TimingModal({
                   />
                 ))
               )}
+            </div>
             </div>
           </>
         ) : (
@@ -811,7 +1009,8 @@ function PointRow({
   expanded: boolean;
   selected: boolean;
   onExpand: () => void;
-  onSelect: () => void;
+  /** `range` when Shift was held. */
+  onSelect: (range: boolean) => void;
   canDelete: boolean;
   onUpdate: (patch: Partial<TimingPoint>) => void;
   onDelete: () => void;
@@ -836,13 +1035,13 @@ function PointRow({
           // The checkbox and Edit button handle their own clicks.
           if ((event.target as HTMLElement).closest("button, input, label"))
             return;
-          onSelect();
+          onSelect(event.shiftKey);
         }}
       >
         <input
           type="checkbox"
           checked={selected}
-          onChange={onSelect}
+          onChange={(event) => onSelect((event.nativeEvent as MouseEvent).shiftKey === true)}
           aria-label={t("timing.selectPoint", { index })}
           className="h-3.5 w-3.5 accent-accent"
         />

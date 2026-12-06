@@ -11,8 +11,6 @@ import type {
 import {
   MAX_KEYS,
   MIN_KEYS,
-  beatLengthToSv,
-  makeGreenPoint,
   makeRedPoint,
   uid,
 } from "../types";
@@ -20,6 +18,7 @@ import { t } from "./i18n/core";
 import { parseMalodyChart } from "./malody";
 import type { QuaverLeftOut } from "./qua";
 import { xToColumn } from "./osuExport";
+import { parseOsuTimingPointLine } from "./osuTimingLines";
 import {
   chooseSamplePaths,
   isHitsoundSampleName,
@@ -162,32 +161,8 @@ export function parseOsuFile(text: string): ParsedOsu {
 
   const timingPoints: TimingPoint[] = [];
   for (const line of sections["TimingPoints"] ?? []) {
-    const p = line.split(",");
-    if (p.length < 2) continue;
-    const time = Number(p[0]);
-    const beatLength = Number(p[1]);
-    if (!Number.isFinite(time) || !Number.isFinite(beatLength)) continue;
-    const uninherited = p[6] === undefined ? 1 : Number(p[6]);
-    const meter = p[2] !== undefined ? Math.round(Number(p[2])) || 4 : 4;
-    const sampleSet = p[3] !== undefined ? Math.round(Number(p[3])) || 0 : 1;
-    const sampleIndex = p[4] !== undefined ? Math.round(Number(p[4])) || 0 : 0;
-    const volume = p[5] !== undefined ? Math.round(Number(p[5])) : 100;
-    const effects = p[7] !== undefined ? Math.round(Number(p[7])) || 0 : 0;
-    const kiai = (effects & 1) !== 0;
-    const omitFirstBarline = (effects & 8) !== 0;
-    const extra = { meter, sampleSet, sampleIndex, volume, kiai, omitFirstBarline };
-
-    if (uninherited === 1 && beatLength > 0) {
-      timingPoints.push(
-        makeRedPoint(
-          time,
-          60000 / beatLength,
-          extra,
-        ),
-      );
-    } else if (uninherited === 0 || beatLength < 0) {
-      timingPoints.push(makeGreenPoint(time, beatLengthToSv(beatLength), extra));
-    }
+    const point = parseOsuTimingPointLine(line);
+    if (point) timingPoints.push(point);
   }
   if (timingPoints.length === 0) {
     timingPoints.push(makeRedPoint(0, 120));

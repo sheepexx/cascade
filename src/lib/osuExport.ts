@@ -5,9 +5,10 @@ import type {
   SongMeta,
   TimingPoint,
 } from "../types";
-import { makeRedPoint, svToBeatLength } from "../types";
+import { makeRedPoint } from "../types";
 import { assertExportable } from "./chartValidation";
 import { sortedPoints } from "./timing";
+import { osuTimingPointLine } from "./osuTimingLines";
 
 export function columnToX(column: number, keyCount: number): number {
   return Math.floor((column + 0.5) * 512 / keyCount);
@@ -48,10 +49,6 @@ function formatHitObject(note: ManiaNote, keyCount: number): string {
 export const CASCADE_WATERMARK =
   "// Made with Cascade - https://cascade.sheepex.net";
 
-function formatDecimal(value: number): string {
-  return String(Number(value.toFixed(6)));
-}
-
 export function tagsWithCascade(tags: string | undefined, add = true): string {
   const list = (tags ?? "").split(/\s+/).filter(Boolean);
   if (add && !list.some((t) => t.toLowerCase() === "cascade")) list.push("Cascade");
@@ -84,22 +81,7 @@ export function buildOsuFile({
   const points = sortedPoints(
     timingPoints.length ? timingPoints : [makeRedPoint(0, 120)],
   );
-  const timingLines = points.map((p) => {
-    const beatLengthMs = p.uninherited
-      ? 60000 / p.bpm
-      : svToBeatLength(p.sv);
-    const effects = (p.kiai ? 1 : 0) | (p.omitFirstBarline ? 8 : 0);
-    return [
-      formatDecimal(p.time),
-      beatLengthMs,
-      Math.max(1, Math.round(p.meter || 4)),
-      p.sampleSet,
-      p.sampleIndex,
-      Math.round(p.volume),
-      p.uninherited ? 1 : 0,
-      effects,
-    ].join(",");
-  });
+  const timingLines = points.map(osuTimingPointLine);
 
   const events = [
     "//Background and Video events",
