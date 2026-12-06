@@ -1,7 +1,7 @@
 {
   "name": "cascade",
   "private": true,
-  "version": "1.2.500",
+  "version": "1.2.501",
   "type": "module",
   "engines": {
     "node": "^22.13.0 || >=24"

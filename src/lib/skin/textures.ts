@@ -100,6 +100,7 @@ export class SkinTextureStore {
   private readonly loaded = new Map<string, SkinTexture | null>();
   private readonly pending = new Map<string, Promise<SkinTexture | null>>();
   private readonly tints = new Map<string, CanvasImageSource>();
+  private readonly stacks = new Map<string, { source: CanvasImageSource; repeats: number }>();
   private readonly clearRowCounts = new Map<string, number>();
   private disposed = false;
 
@@ -208,6 +209,37 @@ export class SkinTextureStore {
   }
 
   /**
+   * The texture stacked on itself until it is at least `minRows` rows tall
+   * (never past STRIP_HEIGHT), and how many copies that took: hold bodies are
+   * drawn from it a stack at a time instead of one call per repeat. The
+   * texture's own image, once, when it is tall enough already or the copy
+   * cannot be made here; null for a texture kept in strips. Cached per
+   * texture.
+   */
+  stacked(texture: SkinTexture, minRows: number): { source: CanvasImageSource; repeats: number } | null {
+    const base = texture.strips[0]?.source;
+    if (!base || texture.strips.length !== 1) return null;
+    const own = { source: base, repeats: 1 };
+    const rows = texture.pxHeight;
+    const repeats = rows > 0 ? Math.min(Math.ceil(minRows / rows), Math.floor(STRIP_HEIGHT / rows)) : 1;
+    if (repeats <= 1 || texture.pxWidth <= 0) return own;
+    const key = `${texture.ref.path}|${repeats}`;
+    const cached = this.stacks.get(key);
+    if (cached) return cached;
+    if (typeof document === "undefined") return own;
+    const canvas = document.createElement("canvas");
+    canvas.width = texture.pxWidth;
+    canvas.height = rows * repeats;
+    // In main memory, like the tints above and for the same reason.
+    const ctx = canvas.getContext("2d", { willReadFrequently: true });
+    if (!ctx) return own;
+    for (let i = 0; i < repeats; i++) ctx.drawImage(base, 0, i * rows);
+    const stack = { source: canvas, repeats };
+    this.stacks.set(key, stack);
+    return stack;
+  }
+
+  /**
    * Fully transparent rows at the top of a loaded texture, as far as they
    * were read: a Percy body's empty top, or all of a blank image. Read once
    * per image; an image that cannot be read has none.
@@ -247,6 +279,7 @@ export class SkinTextureStore {
     this.loaded.clear();
     this.pending.clear();
     this.tints.clear();
+    this.stacks.clear();
     this.clearRowCounts.clear();
   }
 

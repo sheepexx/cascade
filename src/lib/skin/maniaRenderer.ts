@@ -40,6 +40,13 @@ const HINT_HEIGHT_SCALE = 0.9 * 1.6025;
 const COLUMN_LINE_SCALE = 0.74;
 /** Hold note heads and tails turn this grey once the hold is lost (Colour4.DarkGray). */
 const DIMMED = 169;
+/**
+ * A repeating hold body is drawn from a copy of its art stacked at least this
+ * many rows tall, so even a one-row body takes a few calls per hold.
+ */
+const BODY_STACK_ROWS = 512;
+/** The most pieces one hold body is drawn in. */
+const MAX_BODY_PIECES = 4096;
 
 type ColumnRuntime = {
   pressed: boolean;
@@ -71,13 +78,16 @@ function frameOf(frames: readonly TextureRef[], elapsed: number, frameLength: nu
 }
 
 /**
- * Rounds x positions to whole device pixels. Columns, keys and lights sit
- * edge to edge; left at fractional positions, both neighbours are
- * antialiased at the shared edge and the background shows through a seam.
+ * Rounds positions to whole device pixels, along x unless told otherwise.
+ * Columns, keys, lights and the pieces of a hold body sit edge to edge; left
+ * at fractional positions, both neighbours are antialiased at the shared edge
+ * and the background shows through a seam.
  */
-function pixelSnapper(ctx: CanvasRenderingContext2D): (value: number) => number {
+function pixelSnapper(ctx: CanvasRenderingContext2D, axis: "x" | "y" = "x"): (value: number) => number {
   const transform = typeof ctx.getTransform === "function" ? ctx.getTransform() : null;
-  const scale = transform ? Math.hypot(transform.a, transform.b) || 1 : 1;
+  const scale = transform
+    ? (axis === "x" ? Math.hypot(transform.a, transform.b) : Math.hypot(transform.c, transform.d)) || 1
+    : 1;
   return (value) => Math.round(value * scale) / scale;
 }
 
@@ -90,8 +100,6 @@ export class ManiaSkinRenderer {
   readonly assets: ManiaSkinAssets;
   private readonly textures: SkinTextureStore;
   private readonly runtime: ColumnRuntime[];
-  private patterns = new WeakMap<CanvasImageSource, CanvasPattern>();
-  private patternContext: CanvasRenderingContext2D | null = null;
   readonly ready: Promise<void>;
 
   constructor(assets: ManiaSkinAssets, textures: SkinTextureStore) {
@@ -238,24 +246,6 @@ export class ManiaSkinRenderer {
     ctx.scale(1, -1);
     drawTexture(ctx, texture, x, 0, w, h, source);
     ctx.restore();
-  }
-
-  private pattern(ctx: CanvasRenderingContext2D, source: CanvasImageSource): CanvasPattern | null {
-    if (this.patternContext !== ctx) {
-      // Patterns belong to the context that made them.
-      this.patternContext = ctx;
-      this.patterns = new WeakMap();
-    }
-    let pattern = this.patterns.get(source) ?? null;
-    if (!pattern && typeof ctx.createPattern === "function") {
-      try {
-        pattern = ctx.createPattern(source, "repeat-y");
-      } catch {
-        pattern = null;
-      }
-      if (pattern) this.patterns.set(source, pattern);
-    }
-    return pattern;
   }
 
   // --- layers --------------------------------------------------------------
@@ -514,6 +504,13 @@ export class ManiaSkinRenderer {
    * (the "Percy" style) are one tile that never repeats in practice; their
    * transparent top is what moves the visible end of the hold back onto the
    * release time.
+   *
+   * Repeats are drawn with drawImage, never a pattern fill. Filling with a
+   * pattern made from an ImageBitmap takes Chrome's canvas off the GPU for
+   * the rest of its life, and every frame after the first hold is then drawn
+   * on the CPU: R Skin's playtests fell from 360 fps to about 70 from the
+   * first long note on. Short art is drawn from a copy stacked many times
+   * over (SkinTextureStore.stacked), so a hold still takes a few calls.
    */
   private drawBody(
     ctx: CanvasRenderingContext2D,
@@ -537,61 +534,48 @@ export class ManiaSkinRenderer {
     // Where a tile starts, measured from the tail end towards the head.
     const anchor =
       style === "repeatTop" ? length - tile : style === "repeatTopAndBottom" ? (length - tile) / 2 : 0;
+    // Drawn a stack of tiles at a time; tall art in strips is one tile.
+    const stack = this.textures.stacked(body, BODY_STACK_ROWS);
+    const source = stack?.source;
+    const repeats = stack?.repeats ?? 1;
+    const piece = tile * repeats;
+    const rows = body.pxHeight * repeats;
+    // Upside down without flipping, each repeat is drawn upright: its first
+    // row is the one furthest from the tail end.
+    const upright = upsideDown && !flip;
 
     ctx.save();
     ctx.beginPath();
     ctx.rect(x, top, width, length);
     ctx.clip();
-
-    const single = body.strips.length === 1 ? body.strips[0].source : null;
-    const pattern = single && typeof DOMMatrix !== "undefined" ? this.pattern(ctx, single) : null;
-    if (pattern && tile < length * 4) {
-      // One fill for any number of repeats: no seams, no per-tile calls.
-      const sx = width / body.pxWidth;
-      const sy = tile / body.pxHeight;
-      // In local terms the texture's top sits at `anchor` from the tail end;
-      // the tail end is at `tailEnd`, towards the head is +y in downscroll.
-      const originY = upsideDown ? tailEnd - anchor : tailEnd + anchor;
-      const matrix = new DOMMatrix()
-        .translate(x, originY)
-        .scale(sx, (upsideDown ? -1 : 1) * sy);
-      // Upside down without flipping, each repeat is drawn upright.
-      const upright = upsideDown && !flip;
-      const finalMatrix = upright ? matrix.translate(0, body.pxHeight).scale(1, -1) : matrix;
-      pattern.setTransform(finalMatrix);
-      ctx.fillStyle = pattern;
-      ctx.fillRect(x, top, width, length);
-      ctx.restore();
-      return;
-    }
-
-    // Tile by tile, for tall textures kept in strips.
-    const first = Math.floor(-anchor / tile);
-    for (let k = first; ; k++) {
-      const start = anchor + k * tile;
+    const snap = pixelSnapper(ctx, "y");
+    const first = Math.floor(-anchor / piece);
+    for (let k = first; k - first < MAX_BODY_PIECES; k++) {
+      const start = anchor + k * piece;
       if (start >= length) break;
-      const end = start + tile;
+      const end = start + piece;
       const visibleStart = Math.max(0, start);
       const visibleEnd = Math.min(length, end);
       if (visibleEnd <= visibleStart) continue;
-      const rowStart = ((visibleStart - start) / tile) * body.pxHeight;
-      const rowEnd = ((visibleEnd - start) / tile) * body.pxHeight;
-      const segment = visibleEnd - visibleStart;
+      const rowStart = ((upright ? end - visibleEnd : visibleStart - start) / piece) * rows;
+      const rowEnd = ((upright ? end - visibleStart : visibleEnd - start) / piece) * rows;
+      // Both ends on whole device pixels, so the next piece starts exactly
+      // where this one stops and no seam shows between them.
+      const near = snap(upsideDown ? tailEnd - visibleStart : tailEnd + visibleStart);
+      const far = snap(upsideDown ? tailEnd - visibleEnd : tailEnd + visibleEnd);
+      const segment = Math.abs(far - near);
+      if (segment <= 0) continue;
       if (!upsideDown) {
-        drawTextureRegion(ctx, body, 0, rowStart, body.pxWidth, rowEnd - rowStart, x, tailEnd + visibleStart, width, segment);
-      } else {
-        const screenBottom = tailEnd - visibleStart;
+        drawTextureRegion(ctx, body, 0, rowStart, body.pxWidth, rowEnd - rowStart, x, near, width, segment, source);
+      } else if (flip) {
         ctx.save();
-        if (flip) {
-          ctx.translate(0, screenBottom);
-          ctx.scale(1, -1);
-          drawTextureRegion(ctx, body, 0, rowStart, body.pxWidth, rowEnd - rowStart, x, 0, width, segment);
-        } else {
-          drawTextureRegion(ctx, body, 0, rowStart, body.pxWidth, rowEnd - rowStart, x, screenBottom - segment, width, segment);
-        }
+        ctx.translate(0, near);
+        ctx.scale(1, -1);
+        drawTextureRegion(ctx, body, 0, rowStart, body.pxWidth, rowEnd - rowStart, x, 0, width, segment, source);
         ctx.restore();
+      } else {
+        drawTextureRegion(ctx, body, 0, rowStart, body.pxWidth, rowEnd - rowStart, x, far, width, segment, source);
       }
-      if (k - first > 4096) break;
     }
     ctx.restore();
   }

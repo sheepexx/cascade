@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { parseSkinIni } from "./ini";
 import { resolveManiaAssets } from "./maniaAssets";
 import { laneStageLayout, osuStageLayout } from "./layout";
@@ -272,6 +272,95 @@ describe("hold notes", () => {
     const tail = rec.images().find((c) => c.source === tailSource)!;
     expect(tail.flipped).toBe(false);
     expect(tail.y).toBeCloseTo(800);
+  });
+});
+
+/** A document whose canvases record the copies drawn into them. */
+function stubCanvasDocument() {
+  const canvases: { width: number; height: number; copies: number[] }[] = [];
+  vi.stubGlobal("document", {
+    createElement: () => {
+      const canvas = {
+        width: 0,
+        height: 0,
+        copies: [] as number[],
+        getContext: () => ({
+          drawImage: (_source: unknown, _x: number, y: number) => canvas.copies.push(y),
+        }),
+      };
+      canvases.push(canvas);
+      return canvas;
+    },
+  });
+  return canvases;
+}
+
+describe("hold bodies drawn without a pattern", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it("stack short art into one taller copy, made once per texture", async () => {
+    const canvases = stubCanvasDocument();
+    const files = { ...ARROWS_FILES, "4k/longnote_body.png": pngOfSize(128, 64) };
+    const { textures, assets } = await setup(files);
+    const body = textures.get(assets.columns[0].body[0])!;
+    const stack = textures.stacked(body, 512)!;
+    expect(stack.repeats).toBe(8);
+    expect(canvases).toHaveLength(1);
+    expect(canvases[0]).toMatchObject({ width: 128, height: 512, copies: [0, 64, 128, 192, 256, 320, 384, 448] });
+    expect(textures.stacked(body, 512)).toBe(stack);
+    expect(canvases).toHaveLength(1);
+  });
+
+  it("leave tall art and art in strips as they are", async () => {
+    stubCanvasDocument();
+    const files = { ...ARROWS_FILES, "4k/longnote_tail.png": pngOfSize(128, 600) };
+    const { textures, assets } = await setup(files);
+    const tall = textures.get(assets.columns[0].tail[0])!;
+    expect(textures.stacked(tall, 512)).toEqual({ source: tall.strips[0].source, repeats: 1 });
+    const strips = textures.get(assets.columns[0].body[0])!;
+    expect(strips.strips.length).toBeGreaterThan(1);
+    expect(textures.stacked(strips, 512)).toBeNull();
+  });
+
+  it("draw a long body in a few stacked pieces that meet without a gap", async () => {
+    const canvases = stubCanvasDocument();
+    const files = { ...ARROWS_FILES, "4k/longnote_body.png": pngOfSize(128, 64) };
+    const { renderer } = await setup(files);
+    const layout = osuStageLayout(renderer.config, 1920, 1080, false);
+    const rec = recordingContext();
+    renderer.drawHold(rec.ctx, layout, { column: 0, headY: 1000, tailY: 0, holding: false, dimmed: false }, 0);
+    const pieces = rec.images().filter((c) => c.source === canvases[0]).sort((a, b) => a.y - b.y);
+    // 1000 px of body from a 512-row stack of 83.25 px tiles: two pieces.
+    expect(pieces).toHaveLength(2);
+    expect(pieces[0].sy).toBe(0);
+    expect(pieces[0].y).toBeCloseTo(-166.5 / 2);
+    expect(pieces[0].y + pieces[0].h).toBeCloseTo(pieces[1].y);
+    expect(pieces[1].y + pieces[1].h).toBeCloseTo(1000 - 166.5 / 2);
+    for (const piece of pieces) expect(piece.sh / piece.h).toBeCloseTo(512 / (8 * 83.25));
+  });
+
+  it("show each repeat upright when the stage is upside down and the body does not flip", async () => {
+    const ini = ARROWS_INI + "NoteFlipWhenUpsideDown0L: 0\n";
+    const files = { ...ARROWS_FILES, "skin.ini": ini, "4k/longnote_body.png": pngOfSize(128, 64) };
+    const { renderer } = await setup(files, ini);
+    const layout = osuStageLayout(renderer.config, 1920, 1080, true);
+    const rec = recordingContext();
+    renderer.drawHold(rec.ctx, layout, { column: 0, headY: 180, tailY: 800, holding: false, dimmed: false }, 0);
+    const tileH = (64 * 166.5) / 128;
+    const tiles = rec.images().filter((c) => c.sw === 128 && c.w === 166.5).sort((a, b) => a.y - b.y);
+    expect(tiles.every((c) => !c.flipped)).toBe(true);
+    // The tile cut at the head end keeps its bottom rows: upright, a tile's
+    // first row is the one furthest from the tail end.
+    const cut = tiles[0];
+    expect(cut.y).toBeCloseTo(180 + 166.5 / 2);
+    expect(cut.h).toBeLessThan(tileH);
+    expect(cut.sy + cut.sh).toBeCloseTo(64);
+    expect(cut.sy).toBeCloseTo(64 * (1 - cut.h / tileH));
+    const whole = tiles[tiles.length - 1];
+    expect(whole.sy).toBe(0);
+    expect(whole.y + whole.h).toBeCloseTo(800 + 166.5 / 2);
   });
 });
 
