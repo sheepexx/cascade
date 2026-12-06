@@ -469,6 +469,8 @@ export const en = {
   "mapSettings.groupMapping": "Mapping",
   "mapSettings.groupOnline": "Online IDs",
   "mapSettings.noFileYet": "Nothing uploaded yet",
+  "mapSettings.useBackgroundFromMap": "Already in this map:",
+  "mapSettings.useBackgroundTitle": "Use {file} for this difficulty",
   "mapSettings.import": "Import",
   "mapSettings.importOsz": "Import .osz map…",
   "mapSettings.importSm": "Import .sm / .ssc map…",

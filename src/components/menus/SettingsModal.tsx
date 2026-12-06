@@ -39,6 +39,8 @@ type Props = {
     samples: Record<string, SampleFile>;
   };
   onUseSong?: (name: string) => void;
+  /** Puts a background already in the map on the open difficulty. */
+  onUseBackground?: (name: string) => void;
   onRemoveFile?: (kind: "audio" | "bg", name: string) => void;
   onImportOsz: (f: File) => void;
   onImportOsuDiff?: (f: File) => void;
@@ -81,6 +83,7 @@ export function SettingsModal({
   onVideoOffsetMs,
   files,
   onUseSong,
+  onUseBackground,
   onRemoveFile,
   onImportOsz,
   onImportOsuDiff,
@@ -96,6 +99,10 @@ export function SettingsModal({
 }: Props) {
   const t = useT();
   const [tab, setTab] = useState<Tab>("metadata");
+  // Backgrounds another difficulty brought in, offered on a difficulty that
+  // has none, so it can share the set's image without its file.
+  const reusableBackgrounds =
+    !background && !readOnly && onUseBackground ? Object.values(files?.backgrounds ?? {}) : [];
   const batch =
     activeDiff && onBatchApply && difficulties
       ? { source: activeDiff, difficulties, onApply: onBatchApply }
@@ -444,6 +451,25 @@ export function SettingsModal({
                 />
               }
             >
+              {reusableBackgrounds.length > 0 && (
+                <div className="flex flex-col gap-1.5">
+                  <span className="text-xs text-slate-400">{t("mapSettings.useBackgroundFromMap")}</span>
+                  <div className="flex flex-wrap gap-2">
+                    {reusableBackgrounds.map((file) => (
+                      <button
+                        key={file.name}
+                        type="button"
+                        onClick={() => onUseBackground?.(file.name)}
+                        title={t("mapSettings.useBackgroundTitle", { file: file.name })}
+                        className="flex max-w-full items-center gap-2 rounded-md bg-white/[0.04] py-1 pl-1 pr-2.5 text-xs text-slate-200 ring-1 ring-inset ring-white/[0.08] transition duration-[var(--motion-quick)] hover:bg-white/[0.08] hover:ring-white/[0.14]"
+                      >
+                        <img src={file.url} alt="" className="h-7 w-12 shrink-0 rounded object-cover" />
+                        <span className="truncate">{file.name}</span>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
               {background && (
                 <div className="flex flex-wrap items-center gap-3 text-xs text-slate-400">
                   <span>{t("mapSettings.appliesTo")}</span>
@@ -532,6 +558,7 @@ export function SettingsModal({
                 difficulties={difficulties}
                 activeDiff={activeDiff}
                 onUseSong={readOnly ? undefined : onUseSong}
+                onUseBackground={readOnly ? undefined : onUseBackground}
                 onRemove={readOnly ? undefined : onRemoveFile}
               />
             )}

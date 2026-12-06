@@ -484,6 +484,8 @@ export const ru: PartialCatalog = {
   "mapSettings.groupMapping": "Маппинг",
   "mapSettings.groupOnline": "Онлайн-ID",
   "mapSettings.noFileYet": "Пока ничего не загружено",
+  "mapSettings.useBackgroundFromMap": "Уже есть в этой карте:",
+  "mapSettings.useBackgroundTitle": "Использовать {file} для этой сложности",
   "mapSettings.import": "Импорт",
   "mapSettings.importOsz": "Импортировать карту .osz…",
   "mapSettings.importSm": "Импортировать карту .sm / .ssc…",

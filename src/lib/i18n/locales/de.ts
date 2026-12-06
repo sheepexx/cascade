@@ -483,6 +483,8 @@ export const de: PartialCatalog = {
   "mapSettings.groupMapping": "Mapping",
   "mapSettings.groupOnline": "Online-IDs",
   "mapSettings.noFileYet": "Noch nichts hochgeladen",
+  "mapSettings.useBackgroundFromMap": "Schon in dieser Map:",
+  "mapSettings.useBackgroundTitle": "{file} für diese Difficulty nutzen",
   "mapSettings.import": "Import",
   "mapSettings.importOsz": ".osz-Map importieren…",
   "mapSettings.importSm": ".sm- / .ssc-Map importieren…",

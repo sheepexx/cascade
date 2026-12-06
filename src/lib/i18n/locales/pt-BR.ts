@@ -483,6 +483,8 @@ export const ptBR: PartialCatalog = {
   "mapSettings.groupMapping": "Mapeamento",
   "mapSettings.groupOnline": "IDs online",
   "mapSettings.noFileYet": "Nada enviado ainda",
+  "mapSettings.useBackgroundFromMap": "Já neste mapa:",
+  "mapSettings.useBackgroundTitle": "Usar {file} nesta dificuldade",
   "mapSettings.import": "Importar",
   "mapSettings.importOsz": "Importar mapa .osz…",
   "mapSettings.importSm": "Importar mapa .sm / .ssc…",

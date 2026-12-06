@@ -1359,6 +1359,20 @@ export default function App() {
     [activeId, markStructural, announceAssetChange, canEditRef],
   );
 
+  // A background already in the map, put on the open difficulty from Map
+  // Settings: a new difficulty can share the set's image without the file.
+  const onUseBackground = useCallback(
+    (name: string) => {
+      if (!canEditRef.current || !bgFilesRef.current[name]) return;
+      markStructural();
+      announceAssetChange("changed the background");
+      setDifficulties((prev) =>
+        prev.map((d) => (d.id === activeId ? { ...d, backgroundFilename: name } : d)),
+      );
+    },
+    [activeId, markStructural, announceAssetChange, canEditRef],
+  );
+
   // Only a file no difficulty uses can go: it was never going to be saved.
   const onRemoveFile = useCallback((kind: "audio" | "bg", name: string) => {
     const used = kind === "audio" ? inUseRef.current.audio : inUseRef.current.bg;
@@ -4422,6 +4436,7 @@ export default function App() {
           onVideoOffsetMs={onVideoOffsetMs}
           files={{ audio: audioFiles, backgrounds: bgFiles, samples: sampleFiles }}
           onUseSong={onUseSong}
+          onUseBackground={onUseBackground}
           onRemoveFile={onRemoveFile}
           onImportOsz={(f) => void importArchive(f)}
           onImportOsuDiff={(f) => void openOsuFiles([f])}

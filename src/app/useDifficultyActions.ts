@@ -70,7 +70,13 @@ export function useDifficultyActions({
     if (!canEditRef.current) return;
     const base = difficulties.find((d) => d.id === activeId);
     const diff = makeDifficulty("New Difficulty", base?.keyCount ?? 4);
+    // The set's files come along, as in osu!: the song, and the background
+    // and video, so a new difficulty doesn't open on a blank backdrop that
+    // can only be fixed by uploading the image again.
     diff.audioFilename = base?.audioFilename;
+    diff.backgroundFilename = base?.backgroundFilename;
+    diff.videoFilename = base?.videoFilename;
+    diff.videoOffsetMs = base?.videoOffsetMs;
     diff.timingPoints = (base?.timingPoints?.length
       ? base.timingPoints
       : timingPoints

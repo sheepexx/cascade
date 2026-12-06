@@ -475,6 +475,8 @@ export const zhCN: PartialCatalog = {
   "mapSettings.groupMapping": "作图",
   "mapSettings.groupOnline": "在线 ID",
   "mapSettings.noFileYet": "尚未上传任何文件",
+  "mapSettings.useBackgroundFromMap": "此谱面中已有：",
+  "mapSettings.useBackgroundTitle": "将 {file} 用于此难度",
   "mapSettings.import": "导入",
   "mapSettings.importOsz": "导入 .osz 谱面…",
   "mapSettings.importSm": "导入 .sm / .ssc 谱面…",

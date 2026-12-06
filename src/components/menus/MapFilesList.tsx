@@ -15,6 +15,7 @@ type Props = {
   activeDiff?: Difficulty;
   /** Left out when the map is read-only. */
   onUseSong?: (name: string) => void;
+  onUseBackground?: (name: string) => void;
   onRemove?: (kind: "audio" | "bg", name: string) => void;
 };
 
@@ -23,8 +24,8 @@ const MAX_MB = CLOUD_PROJECT_BYTE_LIMIT / 1048576;
 /**
  * Every song and background the map holds, with its size and the
  * difficulties that use it, and the total a cloud save would carry. A song
- * can be put on the open difficulty from here, and a file nothing uses can
- * be removed: it isn't saved, uploaded or exported either way.
+ * or background can be put on the open difficulty from here, and a file
+ * nothing uses can be removed: it isn't saved, uploaded or exported either way.
  */
 export function MapFilesList({
   audio,
@@ -33,6 +34,7 @@ export function MapFilesList({
   difficulties,
   activeDiff,
   onUseSong,
+  onUseBackground,
   onRemove,
 }: Props) {
   const t = useT();
@@ -135,16 +137,22 @@ export function MapFilesList({
               size={file.blob.size}
               used={used}
               actions={
-                onRemove &&
-                !used && (
-                  <Button
-                    size="sm"
-                    onClick={() => onRemove("bg", file.name)}
-                    title={t("mapFiles.removeTitle", { file: file.name })}
-                  >
-                    {t("common.remove")}
-                  </Button>
-                )
+                <>
+                  {onUseBackground && activeDiff && file.name !== activeDiff.backgroundFilename && (
+                    <Button size="sm" variant="primary" onClick={() => onUseBackground(file.name)}>
+                      {t("mapFiles.useHere")}
+                    </Button>
+                  )}
+                  {onRemove && !used && (
+                    <Button
+                      size="sm"
+                      onClick={() => onRemove("bg", file.name)}
+                      title={t("mapFiles.removeTitle", { file: file.name })}
+                    >
+                      {t("common.remove")}
+                    </Button>
+                  )}
+                </>
               }
             />
           );
