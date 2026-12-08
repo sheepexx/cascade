@@ -13,7 +13,7 @@ import { formatOsuClock, type OsuTimestamp } from "../../lib/osuTimestamp";
 import { useT } from "../../lib/i18n";
 import { KindIcon, VoteIcon } from "./kinds";
 import { KIND_LABEL, KIND_STYLE, RESOLVED_STYLE } from "./kindStyles";
-import { PostText, TimeAgo } from "./PostText";
+import { PostAuthor, PostReplies, PostReply, PostText, TimeAgo } from "./PostText";
 
 export type ThreadActions = {
   reply: (root: Comment, body: string, resolve: boolean | null) => Promise<boolean>;
@@ -30,37 +30,11 @@ export type ThreadContext = {
   canModerate: boolean;
   unreadIds: Set<string>;
   actions: ThreadActions;
-  onTimestamp: (stamp: OsuTimestamp) => void;
+  onTimestamp: (stamp: OsuTimestamp, difficultyId: string | null) => void;
   /** Shows another thread: a review's discussion, or the review a discussion came from. */
   onOpenThread: (id: string) => void;
   difficultyName: (id: string | null) => string;
 };
-
-function Author({ post, ownerId }: { post: Comment; ownerId: string | null }) {
-  const t = useT();
-  const name = post.author_username ?? t("comments.unknown");
-  return (
-    <span className="flex min-w-0 items-center gap-1.5">
-      {post.author_osu_id ? (
-        <a
-          href={`https://osu.ppy.sh/users/${post.author_osu_id}`}
-          target="_blank"
-          rel="noopener noreferrer"
-          className="truncate text-xs font-semibold text-slate-200 hover:underline"
-        >
-          {name}
-        </a>
-      ) : (
-        <span className="truncate text-xs font-semibold text-slate-200">{name}</span>
-      )}
-      {ownerId && post.author === ownerId && (
-        <span className="shrink-0 rounded bg-accent/20 px-1 py-px text-2xs font-semibold text-accent">
-          {t("comments.host")}
-        </span>
-      )}
-    </span>
-  );
-}
 
 function Votes({
   id,
@@ -203,10 +177,12 @@ function EditBox({
 
 function Reply({
   post,
+  difficultyId,
   ctx,
   onDelete,
 }: {
   post: Comment;
+  difficultyId: string | null;
   ctx: ThreadContext;
   onDelete: (post: Comment) => void;
 }) {
@@ -228,10 +204,8 @@ function Reply({
   }
   const mine = post.author === ctx.meId;
   return (
-    <div className="group/reply py-1.5">
-      <div className="flex items-center gap-2">
-        <Author post={post} ownerId={ctx.ownerId} />
-        <TimeAgo iso={post.created_at} />
+    <PostReply post={post} ownerId={ctx.ownerId} onTimestamp={(stamp) => ctx.onTimestamp(stamp, difficultyId)}
+      actions={<>
         {ctx.unreadIds.has(post.id) && <NewTag />}
         <span className="ml-auto flex opacity-0 transition-opacity focus-within:opacity-100 group-hover/reply:opacity-100">
           {mine && !editing && <SmallAction onClick={() => setEditing(true)}>{t("comments.edit")}</SmallAction>}
@@ -241,17 +215,15 @@ function Reply({
             </SmallAction>
           )}
         </span>
-      </div>
+      </>}>
       {editing ? (
         <EditBox
           initial={post.body}
           onSave={(text) => ctx.actions.edit(post.id, text)}
           onCancel={() => setEditing(false)}
         />
-      ) : (
-        <PostText text={post.body} onTimestamp={ctx.onTimestamp} className="mt-0.5" />
-      )}
-    </div>
+      ) : undefined}
+    </PostReply>
   );
 }
 
@@ -325,14 +297,14 @@ export const CommentThread = memo(function CommentThread({
   thread,
   votes,
   ctx,
-  highlighted,
+  openRequest,
   embedded,
   children,
 }: {
   thread: Thread;
   votes: VoteSummary;
   ctx: ThreadContext;
-  highlighted: boolean;
+  openRequest: { id: string } | null;
   /** Embedded discussions of a review, found by id. */
   embedded?: Map<string, Thread>;
   children?: ReactNode;
@@ -346,16 +318,18 @@ export const CommentThread = memo(function CommentThread({
   const [editing, setEditing] = useState(false);
   const [pendingDelete, setPendingDelete] = useState<Comment | null>(null);
   const wasResolved = useRef(root.resolved);
+  const highlighted = openRequest !== null;
   useEffect(() => {
     // Folds away when resolved and opens again when reopened.
     if (wasResolved.current !== root.resolved) setExpanded(!root.resolved);
     wasResolved.current = root.resolved;
   }, [root.resolved]);
   useEffect(() => {
-    if (highlighted) setExpanded(true);
-  }, [highlighted]);
+    if (openRequest) setExpanded(true);
+  }, [openRequest]);
   const unread = ctx.unreadIds.has(root.id) || replies.some((r) => ctx.unreadIds.has(r.id));
   const stamp = threadStamp(root);
+  const jumpToTimestamp = (stamp: OsuTimestamp) => ctx.onTimestamp(stamp, root.difficulty_id);
   const canResolve = resolvable && (mine || ctx.canModerate);
   const replyCount = replies.filter((r) => !systemKind(r)).length;
 
@@ -368,8 +342,9 @@ export const CommentThread = memo(function CommentThread({
   return (
     <article
       data-thread-id={root.id}
+      data-resolved={root.resolved}
       className={`rounded-lg bg-white/[0.03] px-2.5 py-2 ring-1 transition-[box-shadow,background-color,opacity] duration-500 ${
-        highlighted ? "bg-accent/[0.08] ring-2 ring-accent/70" : root.resolved ? "ring-white/[0.04]" : "ring-white/[0.07]"
+        highlighted ? "bg-accent/[0.08] ring-2 ring-accent/70" : root.resolved ? RESOLVED_STYLE.ring : "ring-white/[0.07]"
       }`}
     >
       {/* The votes keep their corner; only the chips beside them wrap, so a
@@ -389,7 +364,7 @@ export const CommentThread = memo(function CommentThread({
           {stamp && (
             <button
               type="button"
-              onClick={() => ctx.onTimestamp(stamp)}
+              onClick={() => jumpToTimestamp(stamp)}
               title={t("comments.jumpTo")}
               className="shrink-0 rounded px-1 py-0.5 font-mono text-[11px] text-accent transition hover:bg-accent/10"
             >
@@ -426,7 +401,7 @@ export const CommentThread = memo(function CommentThread({
       ) : (
         <>
           <div className="mt-1.5 flex items-center gap-2">
-            <Author post={root} ownerId={ctx.ownerId} />
+            <PostAuthor post={root} ownerId={ctx.ownerId} />
             <TimeAgo iso={root.created_at} />
             {root.review_id && (
               <button
@@ -443,16 +418,16 @@ export const CommentThread = memo(function CommentThread({
           ) : kind === "review" && root.blocks?.length ? (
             <ReviewBody root={root} embedded={embedded} ctx={ctx} />
           ) : (
-            <PostText text={root.body} onTimestamp={ctx.onTimestamp} className="mt-1" />
+            <PostText text={root.body} onTimestamp={jumpToTimestamp} className="mt-1" />
           )}
           {children}
 
           {replies.length > 0 && (
-            <div className="mt-2 border-l-2 border-white/[0.07] pl-2.5">
+            <PostReplies>
               {replies.map((r) => (
-                <Reply key={r.id} post={r} ctx={ctx} onDelete={setPendingDelete} />
+                <Reply key={r.id} post={r} difficultyId={root.difficulty_id} ctx={ctx} onDelete={setPendingDelete} />
               ))}
-            </div>
+            </PostReplies>
           )}
 
           <ReplyBox thread={thread} ctx={ctx} />
@@ -511,7 +486,9 @@ function ReviewBody({
     <div className="mt-1 flex flex-col gap-1.5">
       {(root.blocks ?? []).map((block, i) => {
         if (block.type === "paragraph") {
-          return block.text.trim() ? <PostText key={i} text={block.text} onTimestamp={ctx.onTimestamp} /> : null;
+          return block.text.trim() ? (
+            <PostText key={i} text={block.text} onTimestamp={(stamp) => ctx.onTimestamp(stamp, root.difficulty_id)} />
+          ) : null;
         }
         const th = embedded?.get(block.id);
         if (!th) {
@@ -529,7 +506,7 @@ function ReviewBody({
             type="button"
             onClick={() => ctx.onOpenThread(th.root.id)}
             className={`group/embed flex w-full min-w-0 flex-col gap-0.5 rounded-md border-l-2 bg-white/[0.04] px-2 py-1.5 text-left transition hover:bg-white/[0.07] ${
-              th.root.resolved ? "border-lime-300/60" : "border-current"
+              th.root.resolved ? RESOLVED_STYLE.border : "border-current"
             } ${style.text}`}
           >
             <span className="flex min-w-0 items-center gap-1.5 text-[11px] font-semibold">

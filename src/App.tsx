@@ -156,9 +156,11 @@ import {
 import type { BookmarkLoopState, ModalId, OsuEntry } from "./app/appTypes";
 import { MusicNoteIcon, UserIcon } from "./components/ui/Icons";
 import { difficultyRate } from "./lib/rateChange";
+import type { EditorComment } from "./lib/commentLayout";
 import { useProjectComments } from "./app/useProjectComments";
 import type { CommentFocus } from "./components/comments/CommentsPanel";
 import { KIND_STYLE } from "./components/comments/kindStyles";
+import { systemKind } from "./lib/discussions";
 import { CommentIcon } from "./components/ui/StartIcons";
 import { HEADER_BADGE, HEADER_BADGE_QUIET, BadgeCount } from "./components/header/HeaderButtons";
 import type { AiModFileFacts } from "./lib/aimodFiles";
@@ -538,6 +540,7 @@ export default function App() {
 
   const [myRole, setMyRole] = useState<AccessRole>(null);
   const [commentsOpen, setCommentsOpen] = useState(false);
+  const [commentTimestamp, setCommentTimestamp] = useState<{ difficultyId: string; stamp: OsuTimestamp } | null>(null);
   const [commentFocus, setCommentFocus] = useState<CommentFocus | null>(null);
   const commentAuthor = useMemo(
     () => (authUser ? { id: authUser.id, username: authUser.username, osu_id: authUser.osu_id } : null),
@@ -563,19 +566,22 @@ export default function App() {
   const activeNotesRef = useRef(active.notes);
   activeNotesRef.current = active.notes;
   // The active difficulty's timeline discussions, in their kind's colour.
-  const activeCommentMarkers = useMemo(
+  const activeCommentMarkers = useMemo<(EditorComment & { color: string })[]>(
     () =>
       projectComments.threads
-        .filter((th) => th.channel === "timeline" && th.root.difficulty_id === active.id)
+        // A switch can briefly leave the previous project's subscription data in state.
+        .filter((th) => th.channel === "timeline" && th.root.project_id === cloudProjectId && th.root.difficulty_id === active.id)
         .map((th) => ({
           id: th.root.id,
           time_ms: th.root.time_ms ?? 0,
           resolved: th.root.resolved,
           body: th.root.body,
-          author: th.root.author_username ?? "Mapper",
+          author: th.root.author_username ?? t("comments.unknown"),
+          replies: th.replies.filter((reply) => !systemKind(reply)),
+          kind: th.kind,
           color: KIND_STYLE[th.kind].hex,
         })),
-    [projectComments.threads, active.id],
+    [projectComments.threads, cloudProjectId, active.id, t],
   );
   const activeBookmarkLoop =
     bookmarkLoop?.diffId === active.id ? bookmarkLoop : null;
@@ -2058,14 +2064,21 @@ export default function App() {
   }, [setAppSettings]);
   // A timestamp in a discussion jumps there and selects the notes it names.
   const goToCommentTimestamp = useCallback(
-    (stamp: OsuTimestamp) => {
-      const editor = phoneEditorRef.current;
-      if (editor) editor.goToTimestamp(stamp);
-      else seekAudio(stamp.time, "smooth");
+    (stamp: OsuTimestamp, difficultyId: string | null) => {
+      if (difficultyId && difficultyId !== active.id) {
+        if (!difficulties.some((difficulty) => difficulty.id === difficultyId)) return;
+        // Hand selection to the destination editor once its notes are mounted.
+        setActiveId(difficultyId);
+        setCommentTimestamp({ difficultyId, stamp });
+      } else {
+        const editor = phoneEditorRef.current;
+        if (editor) editor.goToTimestamp(stamp);
+        else seekAudio(stamp.time, "smooth");
+      }
       // On a phone the panel covers the editor, so it steps aside.
       if (phoneViewport) setCommentsOpen(false);
     },
-    [seekAudio, phoneViewport],
+    [active.id, difficulties, seekAudio, phoneViewport],
   );
   const openTimelineComment = useCallback(
     (time: number, id?: string) => {
@@ -2075,6 +2088,16 @@ export default function App() {
     },
     [seekAudio],
   );
+  const openDifficultyComments = useCallback((id: string) => {
+    setActiveId(id);
+    setPhonePanel(null);
+    setCommentFocus({ nonce: Date.now() });
+    setCommentsOpen(true);
+  }, []);
+  const openEditorComment = useCallback((comment: EditorComment) => {
+    openTimelineComment(comment.time_ms, comment.id);
+  }, [openTimelineComment]);
+  const acknowledgeCommentTimestamp = useCallback(() => setCommentTimestamp(null), []);
   const queueDifficultyDelete = useCallback(
     (ids: string[]) => setPendingDeleteDiffIds(ids),
     [],
@@ -3316,6 +3339,7 @@ export default function App() {
   const fullTimeline = renderTimeline();
   const phoneDifficultyBrowser = (<MemoizedDifficultySidebar
                   mobile
+                  onOpenComments={commentsAvailable ? openDifficultyComments : undefined}
                   difficulties={difficulties}
                   activeId={active.id}
                   onSelect={(id, keepOpen) => { setActiveId(id); if (!keepOpen) setPhonePanel(null); }}
@@ -3476,6 +3500,7 @@ export default function App() {
     cloudProjectId && commentAuthor ? (
       <Suspense fallback={null}>
         <CommentsPanel
+          key={cloudProjectId}
           data={projectComments}
           me={commentAuthor}
           projectId={cloudProjectId}
@@ -3494,6 +3519,8 @@ export default function App() {
           onClose={() => setCommentsOpen(false)}
           open={commentsOpen}
           focus={commentFocus}
+          showEditorComments={appSettings.showEditorComments}
+          onShowEditorCommentsChange={(visible) => setAppSettings((settings) => ({ ...settings, showEditorComments: visible }))}
         />
       </Suspense>
     ) : null;
@@ -3536,6 +3563,12 @@ export default function App() {
                 key={active.id}
                 patternTitle={displaySong(meta, preferOriginalMetadata, " – ")}
                 difficultyName={active.name}
+                comments={commentsAvailable ? activeCommentMarkers : undefined}
+                commentOwnerId={cloudOwnerId}
+                onOpenComment={appSettings.showEditorComments ? openEditorComment : undefined}
+                timestampRequest={commentTimestamp?.difficultyId === active.id ? commentTimestamp.stamp : null}
+                onTimestampHandled={acknowledgeCommentTimestamp}
+                onOpenDifficultyComments={commentsAvailable ? () => openDifficultyComments(active.id) : undefined}
                 notes={active.notes}
                 keyCount={active.keyCount}
                 timingPoints={activeTimingPoints}
@@ -3996,6 +4029,7 @@ export default function App() {
                 <MemoizedDifficultySidebar
                   docked
                   orientation={orientation}
+                  onOpenComments={commentsAvailable ? openDifficultyComments : undefined}
                   difficulties={difficulties}
                   activeId={active.id}
                   onSelect={setActiveId}

@@ -14,7 +14,13 @@ export const KIND_STYLE: Record<ThreadKind, { text: string; soft: string; ring: 
   review: { text: "text-slate-300", soft: "bg-slate-400/[0.12]", ring: "ring-slate-300/30", hex: "#cbd5e1" },
 };
 
-export const RESOLVED_STYLE = { text: "text-lime-300", soft: "bg-lime-400/[0.12]" };
+export const RESOLVED_STYLE = {
+  text: "text-emerald-400",
+  soft: "bg-emerald-400/[0.12]",
+  ring: "ring-emerald-400/30",
+  border: "border-emerald-400/60",
+  hex: "#34d399",
+};
 
 export const KIND_LABEL: Record<ThreadKind, MessageKey> = {
   praise: "comments.kind.praise",

@@ -1,4 +1,5 @@
 import { StrictMode, Suspense, lazy, useCallback, useEffect, useRef, useState } from "react";
+import { EditorCommentsHarness } from "./EditorCommentsHarness";
 import { createRoot } from "react-dom/client";
 import { AudioSetupModal } from "../../../../src/components/menus/AudioSetupModal";
 import { Dropdown, type DropdownOption } from "../../../../src/components/ui/Dropdown";
@@ -497,6 +498,7 @@ function AdminMappingHarness() {
 }
 
 function Harness() {
+  if (params.get("mode") === "editor-comments") return <EditorCommentsHarness />;
   if (params.get("mode") === "phone-editor") return <Suspense fallback={null}><EditorApp /></Suspense>;
   if (params.get("mode") === "social") return <SocialHarness />;
   if (params.get("mode") === "admin-mapping") return <AdminMappingHarness />;

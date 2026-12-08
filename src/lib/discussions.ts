@@ -1,4 +1,5 @@
 import { parseOsuTimestamp, type OsuTimestamp } from "./osuTimestamp";
+import { commentReferences } from "./commentReferences";
 
 /**
  * A map's comments as modding discussions, the way osu-web's beatmap
@@ -216,22 +217,16 @@ export function votesFor(summary: Map<string, VoteSummary>, id: string): VoteSum
   return summary.get(id) ?? NO_VOTES;
 }
 
-// The shape osu-web turns into a link: mm:ss:mmm, optionally followed by the
-// notes or combo numbers it names in brackets.
-const INLINE_TIMESTAMP = /\b\d{2,}:[0-5]\d[:.]\d{3}(?: \((?:\d+[,|])*\d+\))?/g;
-
 export type BodyPart = { text: string; stamp?: OsuTimestamp };
 
 /** Splits post text so each osu! timestamp in it can be a link. */
 export function splitTimestamps(text: string): BodyPart[] {
   const parts: BodyPart[] = [];
   let last = 0;
-  for (const match of text.matchAll(INLINE_TIMESTAMP)) {
-    const stamp = parseOsuTimestamp(match[0]);
-    if (!stamp || match.index === undefined) continue;
-    if (match.index > last) parts.push({ text: text.slice(last, match.index) });
-    parts.push({ text: match[0], stamp });
-    last = match.index + match[0].length;
+  for (const reference of commentReferences(text)) {
+    if (reference.start > last) parts.push({ text: text.slice(last, reference.start) });
+    parts.push({ text: reference.label, stamp: reference.timestamp });
+    last = reference.end;
   }
   if (last < text.length) parts.push({ text: text.slice(last) });
   return parts;

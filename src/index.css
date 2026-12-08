@@ -666,6 +666,10 @@ img {
     0 8px 24px -8px rgb(0 0 0 / 65%);
 }
 
+.float-chip[data-editor-comment] {
+  background-color: rgb(var(--ink-900) / 90%);
+}
+
 /* Settings search: categories and sections with no matching rows drop out,
    and the empty message shows only when nothing matched at all. */
 .settings-searching .settings-section:not(:has([data-setting], [data-shortcut])),
