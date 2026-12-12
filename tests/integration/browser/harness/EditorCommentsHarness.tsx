@@ -66,7 +66,9 @@ export function EditorCommentsHarness() {
       author: root.author_username ?? "unknown", resolved: root.resolved,
       replies: replies.filter((reply) => !systemKind(reply)), kind,
     })) : displayedComments;
-  return <div className="flex h-screen flex-col bg-ink-900 text-slate-200">
+  // Keep the canvas at viewport height even when a test makes the document
+  // scrollable. Tailwind scans the app sources and omits test-only utilities.
+  return <div className="flex flex-col bg-ink-900 text-slate-200" style={{ height: "100vh" }}>
     <header className="flex h-12 shrink-0 items-center gap-4 border-b border-white/[0.06] px-4 text-xs">
       <span className="font-display text-base font-semibold">Cascade</span>
       <span className="text-slate-400">Comment motion preview · Normal [{keyCount}K]</span>
@@ -118,7 +120,7 @@ export function EditorCommentsHarness() {
           setOpen("difficulty");
           setThreadsOpen(true);
           setFocus({ nonce: Date.now() });
-        }} hideClipboard />
+        }} hideClipboard={!params.has("clipboard")} />
       {projectId && me && threadsOpen && (
         <div className="comments-sidebar absolute inset-y-0 right-0 z-40 w-80">
           <CommentsPanel data={data} me={me} projectId={projectId} difficulties={difficulties}

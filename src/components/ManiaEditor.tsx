@@ -255,6 +255,8 @@ export function ManiaEditor(props: ManiaEditorProps) {
   }, [hitsoundMode, hitsoundBarMounted]);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const commentsRef = useRef<EditorCommentsHandle | null>(null);
+  const clipboardAreaRef = useRef<HTMLDivElement | null>(null);
+  const clipboardSizeRef = useRef<{ width: number; height: number } | null>(null);
   const ctxRef = useRef<CanvasRenderingContext2D | null>(null);
   const wrapRef = useRef<HTMLDivElement | null>(null);
   const lowSpec = usePerformanceMode();
@@ -287,6 +289,24 @@ export function ManiaEditor(props: ManiaEditorProps) {
     scheduleFrameRef.current();
   }, []);
   const showCommentOverlay = !!props.comments?.length && !!props.onOpenComment && !props.playtestMode && !props.zenMode;
+  const showClipboard = !props.playtestMode && !props.hideClipboard && (history.length > 0 || !!props.mobile);
+  useLayoutEffect(() => {
+    const area = clipboardAreaRef.current;
+    if (!showCommentOverlay || !showClipboard || !area || props.mobile) return;
+    // Include the animated corner offset in the measured box. History, HUD
+    // and UI scale changes then update the reservation outside the draw loop.
+    const measure = () => {
+      clipboardSizeRef.current = { width: area.offsetWidth, height: area.offsetHeight };
+      markDirty();
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(area, { box: "border-box" });
+    return () => {
+      observer.disconnect();
+      clipboardSizeRef.current = null;
+    };
+  }, [showCommentOverlay, showClipboard, props.mobile, markDirty]);
   // A render only flags the canvas, and the frame loop sleeps while nothing
   // moves. Reopening the comment overlay also needs a fresh frame projection.
   useEffect(() => {
@@ -2122,7 +2142,10 @@ export function ManiaEditor(props: ManiaEditorProps) {
       ctx.restore();
     }
 
-    if (commentsRef.current?.draw(ctx, { width, height, left: originX, right: originX + playfieldWidth, timeToY, yToTime })) {
+    if (commentsRef.current?.draw(ctx, {
+      width, height, left: originX, right: originX + playfieldWidth, timeToY, yToTime,
+      clipboard: clipboardSizeRef.current,
+    })) {
       dirtyRef.current = true;
     }
 
@@ -3441,8 +3464,11 @@ export function ManiaEditor(props: ManiaEditorProps) {
       </EditorPanel>
 
       <EditorPanel mobile={props.mobile} open={mobilePanel === "clipboard"} title={t("mobile.clipboard")} onClose={closeMobilePanel}>
-      {!props.playtestMode && !props.hideClipboard && (clipboard || history.length > 0 || props.mobile) && (
-        <div className="float-chip absolute right-3 top-[calc(3.5rem+var(--hud-top-right,0px))] w-48 select-none p-2 text-xs text-slate-300 transition-[top] duration-300 ease-[var(--ease-emphasized)]">
+      {showClipboard && <div
+        ref={clipboardAreaRef}
+        className={props.mobile ? "contents" : "pointer-events-none absolute right-0 top-0 z-20 pr-3 pt-[calc(3.5rem+var(--hud-top-right,0px))] transition-[padding-top] duration-300 ease-[var(--ease-emphasized)]"}
+      >
+        <div className="float-chip pointer-events-auto w-48 select-none p-2 text-xs text-slate-300">
           <div className="mb-1.5 flex items-center justify-between">
             <span className="font-medium text-slate-200">{t("editor.clipboard")}</span>
             <div className="flex items-center gap-1.5">
@@ -3575,7 +3601,7 @@ className="h-6 rounded-md bg-white/[0.06] px-2 text-2xs font-medium text-slate-2
             </>
           )}
         </div>
-      )}
+      </div>}
       </EditorPanel>
 
       <EditorPanel mobile={props.mobile} open={mobilePanel === "hitsounds"} title={t("hitsoundBar.title")} onClose={closeMobilePanel}>

@@ -247,6 +247,56 @@ test("narrow gutters preserve the notefield and reduced motion settles immediate
   await expect(page.getByTestId("comment-open")).toHaveText("comment-0");
 });
 
+test("comments leave the clipboard and pasteboard accessible as the gutter changes", async ({ page }) => {
+  await page.addInitScript(() => {
+    const entries = Array.from({ length: 5 }, (_, i) => ({
+      id: String(i), kind: "notes", notes: [{ column: i % 4, startTime: 0 }],
+    }));
+    localStorage.setItem("mania-editor:clipboard", JSON.stringify({ entries, activeId: "0" }));
+  });
+  await page.setViewportSize({ width: 1000, height: 800 });
+  await page.goto("/?mode=editor-comments&styled=1&dense=1&clipboard=1");
+  const panel = page.locator(".float-chip").filter({ has: page.getByText("Clipboard", { exact: true }) });
+  const rightCards = cards(page).filter({ hasText: "Aflocat" });
+  await expect(panel).toBeVisible();
+  await expect(rightCards.first()).toBeVisible();
+  const clearance = () => panel.evaluate(clipboard => {
+    const bounds = clipboard.getBoundingClientRect();
+    const comments = document.querySelectorAll<HTMLElement>("[data-editor-comment]");
+    const visible = [...comments].filter(card => card.offsetWidth > 0);
+    return Math.min(...visible.map(card => {
+      const rect = card.getBoundingClientRect();
+      return Math.max(bounds.left - rect.right, rect.top - bounds.bottom);
+    }));
+  });
+  await expect.poll(clearance).toBeGreaterThanOrEqual(7);
+  const history = panel.getByTitle("Select this pattern, or drag it onto the playfield");
+  await history.last().click();
+  await expect(history.last()).toHaveClass(/ring-yellow/);
+  // Changing the corner stack moves the clipboard without changing its content.
+  await page.evaluate(() => document.documentElement.style.setProperty("--hud-top-right", "60px"));
+  await expect.poll(async () => (await panel.boundingBox())!.y).toBeGreaterThanOrEqual(164);
+  await expect.poll(clearance).toBeGreaterThanOrEqual(7);
+  await expectPacked(page);
+  if (process.env.SCREENSHOTS) await page.screenshot({ path: `${process.env.SCREENSHOTS}/editor-clipboard.png` });
+
+  // The history can leave less than a card's height on the right.
+  await page.setViewportSize({ width: 1000, height: 600 });
+  await expect.poll(() => cards(page).evaluateAll(elements =>
+    elements.every(card => card.getBoundingClientRect().right < window.innerWidth / 2),
+  )).toBe(true);
+  await expectPacked(page);
+
+  // A wider gutter has space for both at the same height.
+  await page.setViewportSize({ width: 1200, height: 800 });
+  await expect.poll(() => rightCards.count()).toBeGreaterThanOrEqual(4);
+  await expect.poll(clearance).toBeGreaterThanOrEqual(7);
+  if (process.env.SCREENSHOTS) await page.screenshot({ path: `${process.env.SCREENSHOTS}/editor-clipboard-wide.png` });
+  await panel.getByRole("button", { name: "Clear", exact: true }).click();
+  await expect(panel).toHaveCount(0);
+  await expect(rightCards.first()).toHaveCSS("width", "264px");
+});
+
 test("18K at 16:9 keeps cards outside the lanes and shows replies in the footer", async ({ page }) => {
   await page.emulateMedia({ reducedMotion: "reduce" });
   await page.setViewportSize({ width: 1920, height: 1080 });

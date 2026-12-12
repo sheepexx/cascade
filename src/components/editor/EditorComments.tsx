@@ -17,12 +17,14 @@ import { CommentIcon } from "../ui/StartIcons";
 
 export type CommentFrame = {
   width: number; height: number; left: number; right: number;
+  clipboard: { width: number; height: number } | null;
   timeToY: (time: number) => number;
   yToTime: (y: number) => number;
 };
 export type EditorCommentsHandle = { draw: (ctx: CanvasRenderingContext2D, frame: CommentFrame) => boolean };
 type Motion = { y: number; velocity: number; target: number; opacity: number; height: number };
 const MIN_VISIBLE_OPACITY = 0.01;
+const MIN_CARD_WIDTH = 152;
 
 function cardChromeHeight(viewport: Element): number {
   // The viewport is the only flexible row. Measuring the rest of the card
@@ -105,9 +107,19 @@ export const EditorComments = forwardRef<EditorCommentsHandle, {
       // Narrow windows keep time markers and the difficulty-comments button;
       // never cover the notes to squeeze in an unreadable side column.
       const leftWidth = Math.min(264, frame.left - 40);
-      const rightWidth = Math.min(264, frame.width - frame.right - 40);
-      const leftFits = leftWidth >= 152;
-      const rightFits = rightWidth >= 152;
+      const rightX = frame.right + 24;
+      let rightWidth = Math.min(264, frame.width - rightX - 16);
+      const columnTop = { left: top, right: top };
+      const clipboardLeft = frame.width - (frame.clipboard?.width ?? 0);
+      if (frame.clipboard) {
+        // Use the full height when a readable card fits beside the clipboard.
+        // Otherwise both packing passes must respect its lower edge.
+        const beside = clipboardLeft - rightX - COMMENT_GAP;
+        if (beside >= MIN_CARD_WIDTH) rightWidth = Math.min(rightWidth, beside);
+        else columnTop.right = Math.max(top, frame.clipboard.height + COMMENT_GAP);
+      }
+      const leftFits = leftWidth >= MIN_CARD_WIDTH;
+      const rightFits = rightWidth >= MIN_CARD_WIDTH && bottom - columnTop.right >= COMMENT_HEIGHT;
       // A shifted playfield can leave room on just one side. Use that gutter
       // without changing the saved side assignments for wider layouts.
       if (leftFits !== rightFits) {
@@ -115,13 +127,14 @@ export const EditorComments = forwardRef<EditorCommentsHandle, {
       }
       const { id: expanded, height: expandedHeight } = expansion.current;
       const candidatesByScore = selectCommentAnchors(anchors, residents.current, frame.height, leftFits || rightFits ? capacity : 0, expanded);
-      const remaining = { left: bottom - top + COMMENT_GAP, right: bottom - top + COMMENT_GAP };
+      const remaining = { left: bottom - top + COMMENT_GAP, right: bottom - columnTop.right + COMMENT_GAP };
       const heights = new Map<string, number>();
       let moving = false;
       const selected = candidatesByScore.filter(anchor => {
-        const target = anchor.id === expanded ? Math.min(expandedHeight, bottom - top) : COMMENT_HEIGHT;
+        const available = bottom - columnTop[anchor.side];
+        const target = anchor.id === expanded ? Math.min(expandedHeight, available) : COMMENT_HEIGHT;
         const from = motions.current.get(anchor.id)?.height ?? COMMENT_HEIGHT;
-        const height = Math.min(bottom - top, still || Math.abs(target - from) < 0.5
+        const height = Math.min(available, still || Math.abs(target - from) < 0.5
           ? target : from + (target - from) * (1 - Math.exp(-24 * Math.min(dt, 0.064))));
         // Allocate a slot for the opened card first, and keep as many other
         // cards as fit on that side while its height animates.
@@ -138,7 +151,7 @@ export const EditorComments = forwardRef<EditorCommentsHandle, {
       residents.current = new Set(selected.map(anchor => anchor.id));
       const targets = new Map<string, number>();
       for (const side of ["left", "right"] as const) {
-        for (const [id, y] of packCommentColumn(selected.filter(a => a.side === side), top, bottom)) targets.set(id, y);
+        for (const [id, y] of packCommentColumn(selected.filter(a => a.side === side), columnTop[side], bottom)) targets.set(id, y);
       }
       const membership = selected.map(anchor => anchor.id).sort().join("\n");
       // Release the entire packing together: independent per-card deadbands
@@ -183,7 +196,7 @@ export const EditorComments = forwardRef<EditorCommentsHandle, {
         const animated = selected.filter(anchor => anchor.side === side).map(anchor => ({
           ...anchor, preferredY: motions.current.get(anchor.id)!.y + anchor.height / 2,
         }));
-        for (const [id, y] of packCommentColumn(animated, top, bottom)) {
+        for (const [id, y] of packCommentColumn(animated, columnTop[side], bottom)) {
           const motion = motions.current.get(id)!;
           if (Math.abs(y - motion.y) > 0.1) motion.velocity = 0;
           motion.y = y;
@@ -209,6 +222,13 @@ export const EditorComments = forwardRef<EditorCommentsHandle, {
       const markerPaths = new Map<string, Path2D>();
       const leaderPaths = new Map<string, Path2D>();
       ctx.save();
+      if (frame.clipboard && rightX > clipboardLeft) {
+        // A wide playfield can put a leader or marker under the translucent panel.
+        const visible = new Path2D();
+        visible.rect(0, 0, frame.width, frame.height);
+        visible.rect(clipboardLeft, 0, frame.clipboard.width, frame.clipboard.height);
+        ctx.clip(visible, "evenodd");
+      }
       ctx.lineCap = "butt";
       for (const anchor of anchors) {
         const comment = byId.get(anchor.id)!;
@@ -243,7 +263,7 @@ export const EditorComments = forwardRef<EditorCommentsHandle, {
         if (!motion || display === "none") continue;
         const isLeft = anchor.side === "left";
         const width = isLeft ? leftWidth : rightWidth;
-        const x = isLeft ? frame.left - 24 - width : frame.right + 24;
+        const x = isLeft ? frame.left - 24 - width : rightX;
         const cardWidth = `${Math.max(0, width)}px`;
         if (card.style.width !== cardWidth) card.style.width = cardWidth;
         const cardHeight = `${Math.round(motion.height * 100) / 100}px`;
