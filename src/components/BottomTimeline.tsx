@@ -27,6 +27,7 @@ import { useT } from "../lib/i18n";
 import { usePhoneViewport } from "../hooks/usePhoneViewport";
 import { accentColour, inkColour, subscribeTheme, themeVersion } from "../lib/theme";
 import type { DockEdge } from "../lib/editorDock";
+import { createWheelStepper, wheelInput } from "../lib/wheelSteps";
 
 const HEIGHT = 96;
 const AVATAR_R = 9;
@@ -185,6 +186,8 @@ function timelineAxis(edge: DockEdge, upscroll: boolean, length: number): Axis {
 const SENS_MIN = 0.5;
 const SENS_MAX = 3;
 const SENS_STEP = 0.1;
+/** Trackpad pixels per sensitivity step. */
+const SENS_WHEEL_STEP_PX = 50;
 
 export function BottomTimeline({
   waveform,
@@ -1353,15 +1356,18 @@ export function BottomTimeline({
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;
+    // A trackpad's swipe is added up into steps rather than one per event.
+    const stepper = createWheelStepper();
     const onWheel = (e: WheelEvent) => {
       e.preventDefault();
       if (e.altKey) return;
+      const steps = stepper.take(wheelInput(e), SENS_WHEEL_STEP_PX);
+      if (!steps) return;
       const { sensitivity, onSensitivity } = propsRef.current;
-      const dir = e.deltaY < 0 ? 1 : -1;
       const next = Math.round(
         Math.max(
           SENS_MIN,
-          Math.min(SENS_MAX, sensitivity + dir * SENS_STEP),
+          Math.min(SENS_MAX, sensitivity - steps * SENS_STEP),
         ) * 10,
       ) / 10;
       if (next !== sensitivity) onSensitivity(next);

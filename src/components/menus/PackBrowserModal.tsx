@@ -52,7 +52,7 @@ export function PackBrowserModal({
           <p className="mb-4 text-xs text-slate-500">
             {t("smPack.found", { count: songs.length })}
           </p>
-          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
             {songs.map((song, i) => (
               <button
                 key={`${song.info.dirName}-${i}`}

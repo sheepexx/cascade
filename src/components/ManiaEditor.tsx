@@ -28,9 +28,12 @@ import {
   kiaiAt,
   noteSnapColour,
   noteSnapDivisor,
+  snapIntervalAt,
   snapTime,
   stepToSnap,
 } from "../lib/timing";
+import { createWheelStepper, isNotchedWheel, wheelInput } from "../lib/wheelSteps";
+import { timelineZoomFromWheel } from "../lib/altWheel";
 import { buildSvMap, svPositionAt, svTimeAt } from "../lib/sv";
 import { firstNoteFrom, notesByTime } from "../lib/notesMemo";
 import { publishEditorViewport } from "../lib/editorViewport";
@@ -164,6 +167,14 @@ const NOTE_FALLTHROUGH_FADE_MS = 240;
 const BACKGROUND_FADE_DELAY_MS = 700;
 const BACKGROUND_FADE_MS = 500;
 const SCROLL_SPEED_EASE = 11;
+/** Fewest trackpad pixels per snap, so a fine snap zoomed out isn't a blur. */
+const MIN_TRACKPAD_SNAP_PX = 10;
+/** Most snaps one wheel event can move, against a runaway delta. */
+const MAX_WHEEL_SNAPS = 64;
+/** Trackpad pixels per snap divisor with Ctrl or Cmd held. */
+const SNAP_WHEEL_STEP_PX = 60;
+/** Pinch distance per timeline zoom level. */
+const PINCH_STEP_PX = 8;
 const PARALLAX_PX = 10;
 const PARALLAX_EASE = 7;
 
@@ -299,6 +310,27 @@ export function ManiaEditor(props: ManiaEditorProps) {
       : props.getVisualCurrentTime(),
   );
   const seenSeekRevisionRef = useRef(props.seekSignal?.revision ?? 0);
+  const scrollStepperRef = useRef(createWheelStepper());
+  const snapStepperRef = useRef(createWheelStepper());
+  const pinchStepperRef = useRef(createWheelStepper());
+  /** Whether Ctrl itself is down, which a trackpad pinch's Ctrl+wheel lacks. */
+  const ctrlHeldRef = useRef(false);
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      ctrlHeldRef.current = e.ctrlKey;
+    };
+    const onBlur = () => {
+      ctrlHeldRef.current = false;
+    };
+    window.addEventListener("keydown", onKey, true);
+    window.addEventListener("keyup", onKey, true);
+    window.addEventListener("blur", onBlur);
+    return () => {
+      window.removeEventListener("keydown", onKey, true);
+      window.removeEventListener("keyup", onKey, true);
+      window.removeEventListener("blur", onBlur);
+    };
+  }, []);
   const pendingInteractiveSeekRef = useRef<{
     time: number;
     transition: AudioSeekTransition;
@@ -3011,14 +3043,32 @@ export function ManiaEditor(props: ManiaEditorProps) {
       e.preventDefault();
       return;
     }
+    // Before anything reads the delta: Firefox reports a wheel in lines only
+    // to a page that asks for the mode first.
+    const input = wheelInput(e.nativeEvent);
+    // A trackpad pinch arrives as Ctrl+wheel without Ctrl held: it zooms the
+    // timeline, the way a pinch zooms everywhere else on a laptop.
+    if (e.ctrlKey && !e.metaKey && !ctrlHeldRef.current) {
+      e.preventDefault();
+      const steps = pinchStepperRef.current.take(
+        { ...input, deltaMode: 0, wheelDeltaY: undefined },
+        PINCH_STEP_PX,
+      );
+      if (!steps) return;
+      const { view } = propsRef.current;
+      const scrollSpeed = timelineZoomFromWheel(view.scrollSpeed, steps, Math.abs(steps));
+      if (scrollSpeed !== view.scrollSpeed) propsRef.current.onView({ ...view, scrollSpeed });
+      return;
+    }
     if (e.ctrlKey || e.metaKey) {
       e.preventDefault();
+      const steps = snapStepperRef.current.take(input, SNAP_WHEEL_STEP_PX);
+      if (!steps) return;
       const { view } = propsRef.current;
       const currentIndex = SNAP_OPTIONS.indexOf(view.snapDivisor);
-      const dir = e.deltaY > 0 ? -1 : 1;
       const nextIndex = Math.min(
         SNAP_OPTIONS.length - 1,
-        Math.max(0, currentIndex + dir),
+        Math.max(0, currentIndex - steps),
       );
       if (nextIndex !== currentIndex) {
         propsRef.current.onView({
@@ -3033,15 +3083,28 @@ export function ManiaEditor(props: ManiaEditorProps) {
     const currentTime =
       pendingInteractiveSeekRef.current?.time ??
       propsRef.current.getCurrentTime();
-    const dir: 1 | -1 = e.deltaY < 0 ? -1 : 1;
-    const firstStep = stepToSnap(currentTime, timingPoints, view.snapDivisor, dir);
+    // A wheel notch is one snap. A trackpad pays out a snap for every snap's
+    // height the fingers travel, so the chart follows them at any zoom and
+    // snap instead of running a snap per event to the end of the map.
+    const notched = isNotchedWheel(input);
+    const snapPx = snapIntervalAt(currentTime, timingPoints, view.snapDivisor) * ppms();
+    const steps = scrollStepperRef.current.take(
+      input,
+      Number.isFinite(snapPx) ? Math.max(MIN_TRACKPAD_SNAP_PX, snapPx) : MIN_TRACKPAD_SNAP_PX,
+    );
+    if (!steps) return;
+    const dir: 1 | -1 = steps < 0 ? -1 : 1;
+    let target = currentTime;
+    for (let i = 0; i < Math.min(Math.abs(steps), MAX_WHEEL_SNAPS); i++) {
+      target = stepToSnap(target, timingPoints, view.snapDivisor, dir);
+    }
     // While playing, playback keeps advancing between reading the time and the
-    // seek landing, so a single snap step gets overtaken and scrolling feels
+    // seek landing, so a single notch's snap gets overtaken and scrolling feels
     // stuck. Step an extra snap in the scroll direction to compensate - for both
     // directions, so forward and backward scrolling both work during playback.
-    const target = propsRef.current.isPlaying
-      ? stepToSnap(firstStep, timingPoints, view.snapDivisor, dir)
-      : firstStep;
+    if (notched && propsRef.current.isPlaying) {
+      target = stepToSnap(target, timingPoints, view.snapDivisor, dir);
+    }
     scheduleInteractiveSeek(target, "smooth");
   };
 

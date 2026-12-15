@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { SampleFile } from "../lib/mapSamples";
-import type { SavedProject } from "../lib/persistence";
+import type { CloudCopyLink, SavedProject } from "../lib/persistence";
 import {
   PROJECT_VERSION,
   requestPersistentStorage,
@@ -31,6 +31,7 @@ export function useLocalSave({
   bgFiles,
   bgScope,
   canEdit,
+  cloudLink,
   difficulties,
   localProjectId,
   markRecoverySaved,
@@ -50,6 +51,8 @@ export function useLocalSave({
   bgFiles: Record<string, LoadedFile>;
   bgScope: BackgroundScope;
   canEdit: boolean;
+  /** For a cloud map's copy here: the cloud save it is in step with. */
+  cloudLink?: () => CloudCopyLink | undefined;
   difficulties: Difficulty[];
   localProjectId: string;
   markRecoverySaved: (forProject: string, token: number) => void;
@@ -68,6 +71,10 @@ export function useLocalSave({
   const [saveErrorDetail, setSaveErrorDetail] = useState<string | null>(null);
 
   const buildSavedProject = useCallback((): SavedProject => ({
+    ...(() => {
+      const cloud = cloudLink?.();
+      return cloud ? { cloud } : {};
+    })(),
     version: PROJECT_VERSION,
     savedAt: Date.now(),
     meta,
@@ -105,6 +112,7 @@ export function useLocalSave({
     videoFiles,
     sampleFiles,
     skin,
+    cloudLink,
   ]);
 
   const handleSave = useCallback(async (silent = false) => {

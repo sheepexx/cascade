@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type CSSProperties } from "react";
 import { MOTION } from "../../lib/motion";
 import { useT, type MessageKey } from "../../lib/i18n";
+import { createWheelStepper, wheelInput } from "../../lib/wheelSteps";
 
 export type VolumeMeter = "effects" | "master" | "music";
 
@@ -11,6 +12,8 @@ const METERS: { id: VolumeMeter; label: MessageKey }[] = [
 ];
 
 const VISIBLE_MS = 1100;
+/** Trackpad pixels per five-percent step. */
+const VOLUME_WHEEL_STEP_PX = 50;
 
 function Ring({
   id,
@@ -85,7 +88,8 @@ export function VolumeRings({
   values: Record<VolumeMeter, number>;
   active: VolumeMeter;
   onActive: (meter: VolumeMeter) => void;
-  onAdjust: (meter: VolumeMeter, deltaY: number) => void;
+  /** One step (five percent) per wheel notch, in the direction of `deltaY`. */
+  onAdjust: (meter: VolumeMeter, deltaY: number, steps: number) => void;
   /** Fires once the HUD has faded out. */
   onHide?: () => void;
 }) {
@@ -126,7 +130,12 @@ export function VolumeRings({
     // Native and non-passive: React's wheel listener cannot preventDefault,
     // and stopping propagation keeps the window Alt+wheel handler from
     // applying the same notch a second time.
+    // A trackpad sends dozens of small events per swipe; they're added up
+    // into steps so a light touch moves a ring a step, not to 0 or 100%.
+    const stepper = createWheelStepper();
+    let lastMeter: VolumeMeter | null = null;
     const onWheel = (event: WheelEvent) => {
+      const input = wheelInput(event);
       const row = (event.target as Element | null)?.closest<HTMLElement>(
         "[data-meter]",
       );
@@ -134,7 +143,10 @@ export function VolumeRings({
       if (!meter) return;
       event.preventDefault();
       event.stopPropagation();
-      if (event.deltaY !== 0) onAdjustRef.current(meter, event.deltaY);
+      if (meter !== lastMeter) stepper.reset();
+      lastMeter = meter;
+      const steps = stepper.take(input, VOLUME_WHEEL_STEP_PX);
+      if (steps !== 0) onAdjustRef.current(meter, steps, Math.abs(steps));
     };
     el.addEventListener("wheel", onWheel, { passive: false });
     return () => el.removeEventListener("wheel", onWheel);

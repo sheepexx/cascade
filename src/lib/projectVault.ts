@@ -66,6 +66,8 @@ export function mediaFiles(project: SavedProject): MediaFile[] {
 export function chartOnly(project: SavedProject): string {
   const chart: Record<string, unknown> = { ...project };
   for (const field of MEDIA_FIELDS) delete chart[field];
+  // A cloud map's sync point is a second chart; its history needs neither.
+  delete chart.cloud;
   return JSON.stringify(chart);
 }
 

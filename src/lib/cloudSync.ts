@@ -102,6 +102,11 @@ export class CloudSync {
     return this.baseRevision;
   }
 
+  /** The snapshot the editor's copy is based on, at `revision`. */
+  get baseChart(): MergeableChart | null {
+    return this.base;
+  }
+
   /** The editor's copy as it stands, with what it is based on. */
   capture(): CapturedCopy {
     return { copy: this.host.read(), base: this.base, revision: this.baseRevision };
@@ -260,6 +265,12 @@ function stableJson(value: unknown): string {
 
 const chartKey = (chart: MergeableChart) =>
   stableJson([chart.meta, chart.timingPoints, chart.difficulties]);
+
+/** Whether two charts hold the same map, however they were built. */
+export function sameChart(a: MergeableChart, b: MergeableChart): boolean {
+  if (a === b) return true;
+  return chartKey(normalizedChart(a)) === chartKey(normalizedChart(b));
+}
 
 /**
  * Saves a copy captured from a map that was closed before its save went

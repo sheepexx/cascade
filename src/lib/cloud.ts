@@ -596,10 +596,24 @@ export type CloudProjectRich = {
   archived: boolean;
   tags?: string | null;
   difficulties?: CloudProjectDifficulty[] | null;
+  /** TitleUnicode / ArtistUnicode; absent on a database without migration 0054. */
+  title_unicode?: string | null;
+  artist_unicode?: string | null;
 };
+
+/** False once the database turns out not to have migration 0054 yet. */
+let listWithNames = true;
 
 export async function listMyProjectsRich(): Promise<CloudProjectRich[]> {
   const supabase = await getSupabase();
+  if (listWithNames) {
+    const { data, error } = await supabase.rpc("list_my_projects_with_names");
+    if (!error) return (data ?? []) as CloudProjectRich[];
+    if (!isMissingFunction(error, "list_my_projects_with_names")) {
+      throw new Error(error.message);
+    }
+    listWithNames = false;
+  }
   const { data, error } = await supabase.rpc("list_my_projects");
   if (error) throw new Error(error.message);
   return (data ?? []) as CloudProjectRich[];

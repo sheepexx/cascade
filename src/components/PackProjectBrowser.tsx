@@ -230,7 +230,7 @@ export function PackProjectBrowser({
         ) : localProjects.length === 0 ? (
           <p className="text-sm text-slate-500">{t("packBrowser.noLocal")}</p>
         ) : (
-          <div className="skeleton-swap-in grid gap-x-3 gap-y-0.5 sm:grid-cols-2">
+          <div className="skeleton-swap-in grid grid-cols-1 gap-x-3 gap-y-0.5 sm:grid-cols-2">
             {localProjects.map((p) => (
               <SelectableCard
                 key={p.id}
@@ -263,7 +263,7 @@ export function PackProjectBrowser({
         ) : cloudProjects.length === 0 ? (
           <p className="text-sm text-slate-500">{t("packBrowser.noCloud")}</p>
         ) : (
-          <div className="skeleton-swap-in grid gap-x-3 gap-y-0.5 sm:grid-cols-2">
+          <div className="skeleton-swap-in grid grid-cols-1 gap-x-3 gap-y-0.5 sm:grid-cols-2">
             {cloudProjects.map((p) => (
               <SelectableCard
                 key={p.id}

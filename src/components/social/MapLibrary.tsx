@@ -427,7 +427,7 @@ function CascadeProjects({
   return (
     <div className="flex flex-col gap-3">
       <p className="text-xs text-slate-500">{t("social.cascadeProjectsHint")}</p>
-      <ul className="grid gap-x-6 gap-y-3 sm:grid-cols-2">
+      <ul className="grid grid-cols-1 gap-x-6 gap-y-3 sm:grid-cols-2">
         {projects.map((project) => {
           const open =
             project.project_id

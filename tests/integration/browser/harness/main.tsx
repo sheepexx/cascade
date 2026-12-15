@@ -34,6 +34,7 @@ import { SocialOverlay } from "../../../../src/components/social/SocialOverlay";
 import { UserMappingSection } from "../../../../src/components/admin/AdminMapping";
 import { getSocialCounts, type SocialCounts } from "../../../../src/lib/social";
 import { parseSocialPath, socialPath, type SocialRoute } from "../../../../src/lib/socialRoute";
+import type { SavedProject } from "../../../../src/lib/persistence";
 
 /**
  * A page that runs the editor's real collaboration pipeline (the session,
@@ -191,9 +192,22 @@ function CollabHarness({ user }: { user: AuthUser }) {
     [history.applyingHistoryRef],
   );
 
+  const applySavedProject = useCallback(
+    (saved: SavedProject, localId: string) =>
+      replaceProject({
+        meta: saved.meta,
+        timingPoints: saved.timingPoints,
+        difficulties: saved.difficulties,
+        activeId: saved.activeId,
+        localProjectId: localId,
+      }),
+    [replaceProject],
+  );
+
   const cloud = useCloudProject({
     activeId,
     announceCloudSave: session.announceCloudSave,
+    applySavedProject,
     assetAttemptsRef: session.assetAttemptsRef,
     audioFiles,
     authUser: user,
@@ -222,6 +236,7 @@ function CollabHarness({ user }: { user: AuthUser }) {
     setCloudOwnerId,
     setCloudProjectId,
     setImportingMap,
+    setLocalProjectId,
     setModal,
     setMyRole,
     setView,
@@ -290,7 +305,9 @@ function CollabHarness({ user }: { user: AuthUser }) {
       redo: () => latest.current.history.redo(),
       save: () => latest.current.cloud.handleCloudSave(),
       sendRawOp: (op: CollabOp) => latest.current.session.collabRef.current?.sendOp(op as never),
-      openProject: (id: string) => latest.current.cloud.loadCloudProject(id),
+      openProject: async (id: string) => {
+        await latest.current.cloud.loadCloudProject(id);
+      },
       closeProject: () =>
         replaceRef.current({
           meta: { title: "Local", artist: "", creator: "" },
