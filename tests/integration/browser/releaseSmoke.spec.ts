@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
 import JSZip from "jszip";
 
 /** Exercise the newly merged surfaces with the real editor and public page. */
@@ -6,6 +6,60 @@ test("the desktop overview can zoom, scrub and close without blanking the editor
   const errors: string[] = [];
   page.on("pageerror", error => errors.push(error.message));
   await page.addInitScript(() => localStorage.setItem("mania-editor:prefs", JSON.stringify({ showMapOverview: true })));
+  const editor = await importMap(page);
+  const overview = page.getByRole("region", { name: "Map overview", exact: true });
+  await expect(overview).toBeVisible();
+  await overview.getByRole("button", { name: "Zoom in", exact: true }).click();
+  await expect(overview.getByRole("button", { name: "Zoom out", exact: true })).toBeEnabled();
+  const chart = overview.getByLabel("Whole map. Click or drag to move the editor there.");
+  await chart.click({ position: { x: 30, y: 70 } });
+  await expect(editor).toBeVisible();
+  await expect.poll(() => editor.evaluate(el => (el as HTMLCanvasElement).getContext("2d")!.getImageData(0, 0, 1, 1).data[3])).toBe(255);
+  await overview.getByRole("button", { name: "Hide map overview", exact: true }).click();
+  await expect(overview).toHaveCount(0);
+  await expect(editor).toBeVisible();
+  await expect.poll(() => page.evaluate(() => JSON.parse(localStorage.getItem("mania-editor:prefs")!).showMapOverview)).toBe(false);
+  expect(errors).toEqual([]);
+});
+
+test("a scroll over the playfield moves the chart and never the page", async ({ page }) => {
+  const errors: string[] = [];
+  page.on("pageerror", error => errors.push(error.message));
+  const editor = await importMap(page);
+  // Run last, after the playfield's own listener, to see whether it used the scroll.
+  await page.evaluate(() => {
+    const seen: boolean[] = [];
+    (window as unknown as { wheelCancelled: boolean[] }).wheelCancelled = seen;
+    window.addEventListener("wheel", e => seen.push(e.defaultPrevented));
+  });
+  const box = (await editor.boundingBox())!;
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await page.mouse.wheel(0, 40);
+  await expect.poll(() => page.evaluate(() => (window as unknown as { wheelCancelled: boolean[] }).wheelCancelled)).toEqual([true]);
+  // A scroll nothing uses doesn't bounce the window or swipe back a page.
+  expect(await page.evaluate(() => [document.documentElement, document.body].map(el => getComputedStyle(el).overscrollBehavior))).toEqual(["none", "none"]);
+  expect(await page.evaluate(() => document.scrollingElement!.scrollTop)).toBe(0);
+  expect(errors).toEqual([]);
+});
+
+for (const reducedMotion of ["reduce", "no-preference"] as const) {
+  test(`the public 404 playfield renders and accepts input with motion ${reducedMotion}`, async ({ page }) => {
+    const errors: string[] = [];
+    page.on("pageerror", error => errors.push(error.message));
+    await page.emulateMedia({ reducedMotion });
+    await page.goto("/404.html");
+    const canvas = page.locator("[data-playfield]");
+    await expect(canvas).toBeVisible();
+    await page.evaluate(() => document.fonts.ready);
+    await expect.poll(() => canvas.evaluate(el => (el as HTMLCanvasElement).getContext("2d")!.getImageData(0, 0, 1, 1).data[3])).toBe(255);
+    await page.keyboard.press("d");
+    await expect(canvas).toBeVisible();
+    expect(errors).toEqual([]);
+  });
+}
+
+/** Opens the editor on a small imported map with a 20 second song. */
+async function importMap(page: Page) {
   await page.goto("/?mode=phone-editor&styled=1");
   await page.getByRole("button", { name: "Skip Cascade intro", exact: true }).click();
   await page.getByRole("button", { name: "Cascade menu", exact: true }).click();
@@ -44,33 +98,5 @@ HPDrainRate: 5
   });
   const editor = page.getByLabel("Note editor", { exact: true });
   await expect(editor).toBeVisible();
-  const overview = page.getByRole("region", { name: "Map overview", exact: true });
-  await expect(overview).toBeVisible();
-  await overview.getByRole("button", { name: "Zoom in", exact: true }).click();
-  await expect(overview.getByRole("button", { name: "Zoom out", exact: true })).toBeEnabled();
-  const chart = overview.getByLabel("Whole map. Click or drag to move the editor there.");
-  await chart.click({ position: { x: 30, y: 70 } });
-  await expect(editor).toBeVisible();
-  await expect.poll(() => editor.evaluate(el => (el as HTMLCanvasElement).getContext("2d")!.getImageData(0, 0, 1, 1).data[3])).toBe(255);
-  await overview.getByRole("button", { name: "Hide map overview", exact: true }).click();
-  await expect(overview).toHaveCount(0);
-  await expect(editor).toBeVisible();
-  await expect.poll(() => page.evaluate(() => JSON.parse(localStorage.getItem("mania-editor:prefs")!).showMapOverview)).toBe(false);
-  expect(errors).toEqual([]);
-});
-
-for (const reducedMotion of ["reduce", "no-preference"] as const) {
-  test(`the public 404 playfield renders and accepts input with motion ${reducedMotion}`, async ({ page }) => {
-    const errors: string[] = [];
-    page.on("pageerror", error => errors.push(error.message));
-    await page.emulateMedia({ reducedMotion });
-    await page.goto("/404.html");
-    const canvas = page.locator("[data-playfield]");
-    await expect(canvas).toBeVisible();
-    await page.evaluate(() => document.fonts.ready);
-    await expect.poll(() => canvas.evaluate(el => (el as HTMLCanvasElement).getContext("2d")!.getImageData(0, 0, 1, 1).data[3])).toBe(255);
-    await page.keyboard.press("d");
-    await expect(canvas).toBeVisible();
-    expect(errors).toEqual([]);
-  });
+  return editor;
 }

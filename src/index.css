@@ -97,6 +97,14 @@ body,
   margin: 0;
 }
 
+/* Cascade fills the window and never scrolls the page, so a scroll nothing
+   uses stays put: no rubber-band bounce of the whole window and no swipe
+   back a page on a Mac trackpad. */
+html,
+body {
+  overscroll-behavior: none;
+}
+
 /* Inter with the single-storey a (closer to Quicksand's friendliness) and
    tabular figures everywhere: numbers in Cascade are data, and they should
    not shuffle sideways while a value changes. */

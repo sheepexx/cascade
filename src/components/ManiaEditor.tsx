@@ -3034,7 +3034,7 @@ export function ManiaEditor(props: ManiaEditorProps) {
     if (e.pointerType === "mouse") onMouseLeave();
   };
 
-  const onWheel = (e: React.WheelEvent) => {
+  const onWheel = (e: WheelEvent) => {
     if (props.playtestMode) {
       e.preventDefault();
       return;
@@ -3045,7 +3045,7 @@ export function ManiaEditor(props: ManiaEditorProps) {
     }
     // Before anything reads the delta: Firefox reports a wheel in lines only
     // to a page that asks for the mode first.
-    const input = wheelInput(e.nativeEvent);
+    const input = wheelInput(e);
     // A trackpad pinch arrives as Ctrl+wheel without Ctrl held: it zooms the
     // timeline, the way a pinch zooms everywhere else on a laptop.
     if (e.ctrlKey && !e.metaKey && !ctrlHeldRef.current) {
@@ -3079,6 +3079,8 @@ export function ManiaEditor(props: ManiaEditorProps) {
       return;
     }
 
+    // The playfield takes the scroll, so it never goes on to the page.
+    e.preventDefault();
     const { timingPoints, view } = propsRef.current;
     const currentTime =
       pendingInteractiveSeekRef.current?.time ??
@@ -3107,6 +3109,18 @@ export function ManiaEditor(props: ManiaEditorProps) {
     }
     scheduleInteractiveSeek(target, "smooth");
   };
+  // Listened to natively, as React's onWheel is passive and its cancels do
+  // nothing: a scroll the playfield used would carry on and, on a Mac
+  // trackpad, bounce the whole window or swipe it back a page.
+  const onWheelRef = useRef(onWheel);
+  onWheelRef.current = onWheel;
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const listener = (e: WheelEvent) => onWheelRef.current(e);
+    canvas.addEventListener("wheel", listener, { passive: false });
+    return () => canvas.removeEventListener("wheel", listener);
+  }, []);
 
   const onClipDragStart = (e: React.DragEvent<HTMLElement>, clip: Clip) => {
     if (propsRef.current.readOnly || propsRef.current.playtestMode || !clip.notes.length) {
@@ -3306,7 +3320,6 @@ export function ManiaEditor(props: ManiaEditorProps) {
           else if (activePointersRef.current.has(e.pointerId)) onPointerCancel(e);
         }}
         onPointerLeave={onPointerLeave}
-        onWheel={onWheel}
         onDragOver={onClipDragOver}
         onDragLeave={onClipDragLeave}
         onDrop={onClipDrop}
