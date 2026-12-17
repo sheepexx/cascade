@@ -22,6 +22,28 @@ test("the desktop overview can zoom, scrub and close without blanking the editor
   expect(errors).toEqual([]);
 });
 
+test("a local map shows its timeline comments and replies beside the playfield", async ({ page }) => {
+  await page.setViewportSize({ width: 1600, height: 950 });
+  await importMap(page);
+  await page.getByRole("button", { name: "View comments for this difficulty", exact: true }).click();
+  const panel = page.getByRole("complementary", { name: "Comments", exact: true });
+  await panel.getByRole("textbox", { name: "New discussion" }).fill("Check this local chord.");
+  await panel.getByRole("button", { name: "Suggestion", exact: true }).click();
+  const thread = panel.locator("[data-thread-id]");
+  await expect(thread).toContainText("Check this local chord.");
+  const reply = thread.getByPlaceholder("Reply…");
+  await reply.fill("Checked on this device.");
+  await reply.press("Enter");
+  await expect(thread).toContainText("Checked on this device.");
+  await panel.getByRole("button", { name: "Close comments", exact: true }).click();
+
+  const card = page.locator("[data-editor-comment]");
+  await expect(card).toContainText("Check this local chord.");
+  await card.getByRole("button", { name: "Read full comment", exact: true }).click();
+  await expect(card.getByText("Checked on this device.")).toBeVisible();
+  await expect(card.getByText("Host", { exact: true })).toBeVisible();
+});
+
 test("a scroll over the playfield moves the chart and never the page", async ({ page }) => {
   const errors: string[] = [];
   page.on("pageerror", error => errors.push(error.message));

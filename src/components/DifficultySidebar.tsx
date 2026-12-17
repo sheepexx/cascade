@@ -10,6 +10,7 @@ import { AnimatedList } from "./ui/AnimatedList";
 import { RollingNumber } from "./ui/RollingNumber";
 import { RateChangerPanel } from "./RateChangerPanel";
 import { useT } from "../lib/i18n";
+import { CommentIcon } from "./ui/StartIcons";
 import { typedDifficultyName } from "../lib/difficultyName";
 import {
   bpmRange,
@@ -27,6 +28,7 @@ type PeerLite = {
 };
 
 type Props = {
+  onOpenComments?: (id: string) => void;
   mobile?: boolean;
   difficulties: Difficulty[];
   activeId: string;
@@ -59,6 +61,7 @@ type Props = {
 };
 
 export function DifficultySidebar({
+  onOpenComments,
   docked = false,
   orientation = "vertical",
   mobile,
@@ -163,6 +166,7 @@ export function DifficultySidebar({
       onCopy={() => onCopy(d.id)}
       onDelete={() => handleRowDelete(d.id)}
       onRename={(name) => onRename(d.id, name)}
+      onOpenComments={onOpenComments ? () => onOpenComments(d.id) : undefined}
     />
   ));
   const rateButton = (
@@ -499,6 +503,7 @@ function Stat({ label, value }: { label: string; value: ReactNode }) {
 }
 
 function DiffRow({
+  onOpenComments,
   mobile,
   multiSelect,
   difficulty,
@@ -515,6 +520,7 @@ function DiffRow({
   onDelete,
   onRename,
 }: {
+  onOpenComments?: () => void;
   mobile?: boolean;
   multiSelect?: boolean;
   difficulty: Difficulty;
@@ -579,6 +585,14 @@ function DiffRow({
       } ${selected ? "!bg-sky-400/[0.08] ring-1 ring-inset ring-sky-400/45" : ""}`}
     >
       <div className="flex items-center gap-2">
+        {onOpenComments && <button type="button"
+          onClick={event => { event.stopPropagation(); onOpenComments(); }}
+          onKeyDown={event => event.stopPropagation()}
+          className="grid h-6 w-6 shrink-0 place-items-center rounded-md text-slate-400 transition-colors hover:bg-white/[0.07] hover:text-accent"
+          title={t("comments.viewNamedDifficulty", { name: difficulty.name })}
+          aria-label={t("comments.viewNamedDifficulty", { name: difficulty.name })}>
+          <CommentIcon className="h-3.5 w-3.5" />
+        </button>}
         <span
           className="h-2 w-2 shrink-0 rounded-full"
           style={{ backgroundColor: color }}

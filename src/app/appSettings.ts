@@ -79,6 +79,7 @@ export function normalizeAppSettings(
     ),
     showReceptorsChip: prefs?.showReceptorsChip !== false,
     showToolSwitcher: prefs?.showToolSwitcher !== false,
+    showEditorComments: prefs?.showEditorComments !== false,
     theme: normalizeTheme(prefs?.theme),
     playtest: {
       ...normalizePlaytestTiming(

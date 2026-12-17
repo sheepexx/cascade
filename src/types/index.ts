@@ -560,6 +560,7 @@ export type AppSettings = {
   showReceptorsChip: boolean;
   /** The Note, Hold and Select switch in its corner. */
   showToolSwitcher: boolean;
+  showEditorComments: boolean;
   /** Accent and background colours (Appearance). */
   theme: ThemeSettings;
   /** The floating overview of the whole chart. Off until the mapper turns it on. */
@@ -691,6 +692,7 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
   editorCorners: DEFAULT_CORNER_LAYOUT,
   showReceptorsChip: true,
   showToolSwitcher: true,
+  showEditorComments: true,
   theme: DEFAULT_THEME,
   showMapOverview: false,
   mapOverview: { mode: "fit", zoom: 48, rect: null },

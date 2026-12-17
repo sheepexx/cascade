@@ -28,6 +28,7 @@ import { usePhoneViewport } from "../hooks/usePhoneViewport";
 import { accentColour, inkColour, subscribeTheme, themeVersion } from "../lib/theme";
 import type { DockEdge } from "../lib/editorDock";
 import { createWheelStepper, wheelInput } from "../lib/wheelSteps";
+import { RESOLVED_STYLE } from "./comments/kindStyles";
 
 const HEIGHT = 96;
 const AVATAR_R = 9;
@@ -853,9 +854,9 @@ export function BottomTimeline({
       for (const c of comments) {
         if (c.time_ms < 0 || c.time_ms > duration) continue;
         const cx = (c.time_ms / duration) * width;
-        const col = c.resolved ? "rgba(148,163,184,0.6)" : (c.color ?? "#fbbf24");
+        const col = c.resolved ? RESOLVED_STYLE.hex : (c.color ?? "#fbbf24");
         ctx.strokeStyle = col;
-        ctx.globalAlpha = c.resolved ? 0.3 : 0.55;
+        ctx.globalAlpha = c.resolved ? 0.45 : 0.55;
         ctx.lineWidth = 1;
         ctx.beginPath();
         ctx.moveTo(cx, 13);

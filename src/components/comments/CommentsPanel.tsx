@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Button, SegmentedControl } from "../ui/Controls";
+import { Button, SegmentedControl, Toggle } from "../ui/Controls";
 import { Dropdown } from "../ui/Dropdown";
 import { CloseIcon } from "../ui/Icons";
 import { SkeletonRows } from "../ui/Skeleton";
@@ -66,8 +66,8 @@ function writeLocal(key: string, value: string): void {
   }
 }
 
-/** What opens a thread from outside: a timeline marker. A new nonce opens it again. */
-export type CommentFocus = { id: string; nonce: number };
+/** A marker opens its thread. A difficulty button opens the timeline channel. */
+export type CommentFocus = { id?: string; nonce: number };
 
 /**
  * A map's modding discussions, laid out the way osu-web's are: a channel for
@@ -90,6 +90,8 @@ export function CommentsPanel({
   onClose,
   open,
   focus,
+  showEditorComments,
+  onShowEditorCommentsChange,
 }: {
   data: ProjectComments;
   me: CommentAuthor;
@@ -102,18 +104,22 @@ export function CommentsPanel({
   currentTimeMs: number;
   /** The selected notes as an osu! timestamp; missing while nothing is selected. */
   getSelectionTimestamp?: () => string | null;
-  onTimestamp: (stamp: OsuTimestamp) => void;
+  onTimestamp: (stamp: OsuTimestamp, difficultyId: string | null) => void;
   onClose: () => void;
   open: boolean;
   focus: CommentFocus | null;
+  showEditorComments: boolean;
+  onShowEditorCommentsChange: (visible: boolean) => void;
 }) {
   const t = useT();
   const [channel, setChannel] = useState<Channel>("timeline");
   const [filter, setFilter] = useState<Filter>("total");
   const [reviewing, setReviewing] = useState(false);
-  const [highlight, setHighlight] = useState<string | null>(null);
+  const [highlight, setHighlight] = useState<{ id: string } | null>(null);
   // A thread to show once it has loaded, as after posting it.
-  const [toOpen, setToOpen] = useState<string | null>(null);
+  const [toOpen, setToOpen] = useState<{ id: string } | null>(null);
+  // Each request can reopen the same thread, even during its highlight.
+  const requestThread = useCallback((id: string) => setToOpen({ id }), []);
   const listRef = useRef<HTMLDivElement>(null);
   const { threads, markSeen, unreadCount } = data;
 
@@ -132,13 +138,22 @@ export function CommentsPanel({
   }, [open, unreadCount, markSeen]);
 
   useEffect(() => {
-    if (focus) setToOpen(focus.id);
-  }, [focus]);
+    if (!focus) return;
+    if (focus.id) {
+      requestThread(focus.id);
+      return;
+    }
+    setToOpen(null);
+    setReviewing(false);
+    setChannel("timeline");
+    setFilter("total");
+    setHighlight(null);
+  }, [focus, requestThread]);
 
   // Opens a thread in its channel, on its difficulty, once it is there.
   useEffect(() => {
     if (!toOpen) return;
-    const th = threads.find((x) => x.root.id === toOpen);
+    const th = threads.find((x) => x.root.id === toOpen.id);
     if (!th) return;
     setToOpen(null);
     setReviewing(false);
@@ -147,16 +162,27 @@ export function CommentsPanel({
     if ((th.channel === "timeline" || th.channel === "general") && th.root.difficulty_id && th.root.difficulty_id !== activeDiffId) {
       onSelectDifficulty(th.root.difficulty_id);
     }
-    setHighlight(th.root.id);
+    setHighlight(toOpen);
   }, [toOpen, threads, filter, me.id, activeDiffId, onSelectDifficulty]);
 
   useEffect(() => {
     if (!highlight) return;
-    const node = listRef.current?.querySelector<HTMLElement>(`[data-thread-id="${highlight}"]`);
-    node?.scrollIntoView({ block: "nearest", behavior: "smooth" });
+    const frame = open ? window.requestAnimationFrame(() => {
+      // Align to the start of the thread after its body has expanded.
+      const list = listRef.current;
+      const node = list?.querySelector<HTMLElement>(`[data-thread-id="${highlight.id}"]`);
+      if (!list || !node) return;
+      // Scroll only the list. scrollIntoView can also move the editor's
+      // enclosing dock or the entire document when it aligns the thread.
+      const top = list.scrollTop + node.getBoundingClientRect().top - list.getBoundingClientRect().top - list.clientTop;
+      list.scrollTo({ top, behavior: "smooth" });
+    }) : 0;
     const id = window.setTimeout(() => setHighlight(null), 1800);
-    return () => window.clearTimeout(id);
-  }, [highlight, channel, activeDiffId]);
+    return () => {
+      if (frame) window.cancelAnimationFrame(frame);
+      window.clearTimeout(id);
+    };
+  }, [highlight, channel, activeDiffId, open]);
 
   const inChannel = useMemo(() => {
     const out = {} as Record<Channel, Thread[]>;
@@ -179,15 +205,15 @@ export function CommentsPanel({
       actions: { reply: data.reply, vote: data.vote, setResolved: data.setResolved, edit: data.edit, remove: data.remove },
       // A timestamp hands focus back to the editor, so Space then plays
       // from where it jumped.
-      onTimestamp: (stamp) => {
+      onTimestamp: (stamp, difficultyId) => {
         const focused = document.activeElement;
         if (focused instanceof HTMLElement) focused.blur();
-        onTimestamp(stamp);
+        onTimestamp(stamp, difficultyId);
       },
-      onOpenThread: setToOpen,
+      onOpenThread: requestThread,
       difficultyName,
     }),
-    [me.id, ownerId, canModerate, data.unreadIds, data.reply, data.vote, data.setResolved, data.edit, data.remove, onTimestamp, difficultyName],
+    [me.id, ownerId, canModerate, data.unreadIds, data.reply, data.vote, data.setResolved, data.edit, data.remove, onTimestamp, requestThread, difficultyName],
   );
 
   const channelOptions = CHANNELS.map((c) => {
@@ -233,6 +259,15 @@ export function CommentsPanel({
             <CloseIcon className="h-3.5 w-3.5" />
           </button>
         </div>
+        <div className="mt-1 flex items-center justify-between gap-2 text-[11px] text-slate-400">
+          <span>{t("comments.showOnPlayfield")}</span>
+          <Toggle
+            size="sm"
+            aria-label={t("comments.showOnPlayfield")}
+            checked={showEditorComments}
+            onChange={onShowEditorCommentsChange}
+          />
+        </div>
         <SegmentedControl
           variant="tabs"
           size="sm"
@@ -255,7 +290,7 @@ export function CommentsPanel({
           getSelectionTimestamp={getSelectionTimestamp}
           onSubmit={async (review) => {
             const id = await data.review(review);
-            if (id) setToOpen(id);
+            if (id) requestThread(id);
             return !!id;
           }}
           onCancel={() => setReviewing(false)}
@@ -294,7 +329,7 @@ export function CommentsPanel({
             </div>
           )}
 
-          <div ref={listRef} className="flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto overflow-x-hidden px-3 pb-3 [scrollbar-width:thin]">
+          <div ref={listRef} className="flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto overflow-x-hidden overscroll-contain px-3 pb-3 [scrollbar-width:thin]">
             {!data.loaded && !data.error ? (
               <SkeletonRows count={3} lines={3} action={false} label={t("comments.loading")} />
             ) : shown.length === 0 ? (
@@ -316,7 +351,7 @@ export function CommentsPanel({
                   thread={th}
                   votes={votesFor(data.voteSummary, th.root.id)}
                   ctx={ctx}
-                  highlighted={highlight === th.root.id}
+                  openRequest={highlight?.id === th.root.id ? highlight : null}
                   embedded={th.kind === "review" ? byId : undefined}
                 />
               ))
@@ -346,7 +381,7 @@ export function CommentsPanel({
                   timeMs,
                   difficultyId: channel === "all" ? null : activeDiffId,
                 });
-                if (id) setToOpen(id);
+                if (id) requestThread(id);
                 return !!id;
               }}
             />

@@ -383,6 +383,24 @@ Content is capped at `max-w-[44rem]` so labels and controls stay close.
   UI sounds are synthesized in that file, so a new one is a few lines there,
   not a sample to ship.
 - **Hover** tints; **pressed** tints darker. No scale-on-press.
+- **Editor comments** mark their exact chart time and connect to neutral
+  `.float-chip` plates in the side gutters. Use the discussion kind's colour for
+  the marker, leader and header icon. Let the shared hairline outline the card.
+  Use ghost buttons for its header and chevron. Show the chevron when the text
+  overflows or the discussion has replies. Show the reply count in the card
+  and reuse the Comments panel's reply rows when it expands. Open the discussion
+  panel from the header to respond. The comments panel can
+  hide all of these playfield overlays. Keep sides stable
+  and pack plates without overlaps. Scrolling uses an 8px deadband, a 60ms
+  settle delay and a responsive critically damped follow motion. Fade comments
+  as their anchor travels 48–128px beyond the viewport. This inspection motion
+  is an exception to quick control transitions. Reduced motion and performance mode place
+  comments immediately. Narrow gutters show markers and the comments button.
+- **Comment references** render osu! timestamps and mania note collections as
+  inline links in the theme accent. Activating one seeks smoothly and selects its
+  named notes in the comment's difficulty; ordinary text stays selectable.
+  Resolved comments use emerald for their markers, leaders, time and check
+  icon, with an accessible status label.
 - **Focus**: every focusable element shows an accent outline or ring on
   keyboard focus only (`:focus-visible`). A global rule covers anything that
   does not draw its own.

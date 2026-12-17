@@ -1,4 +1,6 @@
 import { PLAYHEAD_FROM_EDGE } from "../lib/playfieldGeometry";
+import { EditorComments, type EditorCommentsHandle } from "./editor/EditorComments";
+import { CommentIcon } from "./ui/StartIcons";
 import { accentColour } from "../lib/theme";
 import { playUiSound } from "../lib/uiSounds";
 import {
@@ -263,6 +265,9 @@ export function ManiaEditor(props: ManiaEditorProps) {
     return () => window.clearTimeout(id);
   }, [hitsoundMode, hitsoundBarMounted]);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const commentsRef = useRef<EditorCommentsHandle | null>(null);
+  const clipboardAreaRef = useRef<HTMLDivElement | null>(null);
+  const clipboardSizeRef = useRef<{ width: number; height: number } | null>(null);
   const ctxRef = useRef<CanvasRenderingContext2D | null>(null);
   const wrapRef = useRef<HTMLDivElement | null>(null);
   const lowSpec = usePerformanceMode();
@@ -294,14 +299,34 @@ export function ManiaEditor(props: ManiaEditorProps) {
     dirtyRef.current = true;
     scheduleFrameRef.current();
   }, []);
+  const showCommentOverlay = !!props.comments?.length && !!props.onOpenComment && !props.playtestMode && !props.zenMode;
+  const showClipboard = !props.playtestMode && !props.hideClipboard && (history.length > 0 || !!props.mobile);
+  useLayoutEffect(() => {
+    const area = clipboardAreaRef.current;
+    if (!showCommentOverlay || !showClipboard || !area || props.mobile) return;
+    // Include the animated corner offset in the measured box. History, HUD
+    // and UI scale changes then update the reservation outside the draw loop.
+    const measure = () => {
+      clipboardSizeRef.current = { width: area.offsetWidth, height: area.offsetHeight };
+      markDirty();
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(area, { box: "border-box" });
+    return () => {
+      observer.disconnect();
+      clipboardSizeRef.current = null;
+    };
+  }, [showCommentOverlay, showClipboard, props.mobile, markDirty]);
   // A render only flags the canvas, and the frame loop sleeps while nothing
-  // moves, so settings changed from the Settings modal draw a frame here.
+  // moves. Reopening the comment overlay also needs a fresh frame projection.
   useEffect(() => {
     markDirty();
   }, [
     props.waveformTransparency,
     props.dimBackground,
     props.backgroundBlur,
+    showCommentOverlay,
     markDirty,
   ]);
   const renderTimeRef = useRef(
@@ -795,10 +820,10 @@ export function ManiaEditor(props: ManiaEditorProps) {
 
   /** Jumps to an osu! timestamp and selects the notes it names that are here. */
   const goToOsuTimestamp = useCallback(
-    (stamp: OsuTimestamp) => {
+    (stamp: OsuTimestamp, transition?: AudioSeekTransition) => {
       const { notes, timingPoints } = propsRef.current;
       pendingInteractiveSeekRef.current = null;
-      propsRef.current.onSeek(stamp.time);
+      propsRef.current.onSeek(stamp.time, transition);
       const clock = formatOsuClock(stamp.time);
       const named = stamp.notes.length;
       if (!named) {
@@ -819,6 +844,13 @@ export function ManiaEditor(props: ManiaEditorProps) {
     },
     [setSelection],
   );
+
+  const { timestampRequest, onTimestampHandled } = props;
+  useEffect(() => {
+    if (!timestampRequest) return;
+    goToOsuTimestamp(timestampRequest, "smooth");
+    onTimestampHandled?.();
+  }, [timestampRequest, onTimestampHandled, goToOsuTimestamp]);
 
   /**
    * Ctrl+V: an osu! timestamp or osu://edit link on the system clipboard, from
@@ -2142,6 +2174,13 @@ export function ManiaEditor(props: ManiaEditorProps) {
       ctx.restore();
     }
 
+    if (commentsRef.current?.draw(ctx, {
+      width, height, left: originX, right: originX + playfieldWidth, timeToY, yToTime,
+      clipboard: clipboardSizeRef.current,
+    })) {
+      dirtyRef.current = true;
+    }
+
     const hud = fpsHudRef.current;
     if (hud.show) {
       const label = `${hud.fps.toFixed(0)} fps · ${hud.drawMs.toFixed(2)} ms draw · ${notes.length} notes`;
@@ -3114,13 +3153,13 @@ export function ManiaEditor(props: ManiaEditorProps) {
   // trackpad, bounce the whole window or swipe it back a page.
   const onWheelRef = useRef(onWheel);
   onWheelRef.current = onWheel;
+  const handleWheel = useCallback((e: WheelEvent) => onWheelRef.current(e), []);
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;
-    const listener = (e: WheelEvent) => onWheelRef.current(e);
-    canvas.addEventListener("wheel", listener, { passive: false });
-    return () => canvas.removeEventListener("wheel", listener);
-  }, []);
+    canvas.addEventListener("wheel", handleWheel, { passive: false });
+    return () => canvas.removeEventListener("wheel", handleWheel);
+  }, [handleWheel]);
 
   const onClipDragStart = (e: React.DragEvent<HTMLElement>, clip: Clip) => {
     if (propsRef.current.readOnly || propsRef.current.playtestMode || !clip.notes.length) {
@@ -3358,7 +3397,20 @@ export function ManiaEditor(props: ManiaEditorProps) {
           <kbd className="keycap mx-1 !h-4 !px-1 !text-[9px] !text-slate-500">Enter</kbd>
         </div>
       )}
-      {patternImage &&<PatternImageModal info={patternImage} onClose={() => { setPatternImage(null); canvasRef.current?.focus(); }} />}
+      {patternImage && <PatternImageModal info={patternImage} onClose={() => { setPatternImage(null); canvasRef.current?.focus(); }} />}
+      {showCommentOverlay && props.comments && props.onOpenComment && (
+        <EditorComments ref={commentsRef} comments={props.comments} ownerId={props.commentOwnerId ?? null} onOpen={props.onOpenComment}
+          onTimestamp={stamp => goToOsuTimestamp(stamp, "smooth")} onWheel={handleWheel} onInvalidate={markDirty} />
+      )}
+      {!props.playtestMode && !props.zenMode && props.onOpenDifficultyComments && (
+        <button type="button" onClick={props.onOpenDifficultyComments}
+          className="float-chip absolute right-3 top-[calc(0.75rem+var(--hud-top-right,0px))] z-20 flex h-7 items-center gap-2 px-2.5 text-xs text-slate-300 transition-colors hover:bg-ink-600 hover:text-slate-50"
+          title={t("comments.viewDifficulty")} aria-label={t("comments.viewDifficulty")}>
+          <CommentIcon className="h-3.5 w-3.5" />
+          {t("comments.thisDifficulty")}
+          <span className="text-2xs text-slate-500">{props.comments?.length ?? 0}</span>
+        </button>
+      )}
       {!props.playtestMode && clipboardStatus && (
         <div role="status" className="pointer-events-none absolute bottom-14 left-3 right-3 z-20 mx-auto w-fit max-w-md rounded-md border border-ink-600 bg-ink-900/95 px-3 py-2 text-xs text-slate-200 shadow-lg">
           {clipboardStatus}
@@ -3366,7 +3418,7 @@ export function ManiaEditor(props: ManiaEditorProps) {
       )}
       {!props.hideHints && !props.playtestMode && (
         <div
-          className={`pointer-events-none absolute right-3 top-[calc(0.75rem+var(--hud-top-right,0px))] select-none rounded-md border border-yellow-300/40 bg-yellow-500/15 px-3 py-1.5 text-xs font-medium text-yellow-100 shadow-lg transition-[opacity,transform] duration-150 ${
+          className={`pointer-events-none absolute right-3 select-none rounded-md border border-yellow-300/40 bg-yellow-500/15 px-3 py-1.5 text-xs font-medium text-yellow-100 shadow-lg transition-[opacity,transform] duration-150 ${!props.zenMode && props.onOpenDifficultyComments ? "top-[calc(2.75rem+var(--hud-top-right,0px))]" : "top-[calc(0.75rem+var(--hud-top-right,0px))]"} ${
             shiftActive
               ? "translate-y-0 opacity-100"
               : "-translate-y-2 opacity-0"
@@ -3488,8 +3540,11 @@ export function ManiaEditor(props: ManiaEditorProps) {
       </EditorPanel>
 
       <EditorPanel mobile={props.mobile} open={mobilePanel === "clipboard"} title={t("mobile.clipboard")} onClose={closeMobilePanel}>
-      {!props.playtestMode && !props.hideClipboard && (clipboard || history.length > 0 || props.mobile) && (
-        <div className="float-chip absolute right-3 top-[calc(3.5rem+var(--hud-top-right,0px))] w-48 select-none p-2 text-xs text-slate-300 transition-[top] duration-300 ease-[var(--ease-emphasized)]">
+      {showClipboard && <div
+        ref={clipboardAreaRef}
+        className={props.mobile ? "contents" : "pointer-events-none absolute right-0 top-0 z-20 pr-3 pt-[calc(3.5rem+var(--hud-top-right,0px))] transition-[padding-top] duration-300 ease-[var(--ease-emphasized)]"}
+      >
+        <div className="float-chip pointer-events-auto w-48 select-none p-2 text-xs text-slate-300">
           <div className="mb-1.5 flex items-center justify-between">
             <span className="font-medium text-slate-200">{t("editor.clipboard")}</span>
             <div className="flex items-center gap-1.5">
@@ -3622,7 +3677,7 @@ className="h-6 rounded-md bg-white/[0.06] px-2 text-2xs font-medium text-slate-2
             </>
           )}
         </div>
-      )}
+      </div>}
       </EditorPanel>
 
       <EditorPanel mobile={props.mobile} open={mobilePanel === "hitsounds"} title={t("hitsoundBar.title")} onClose={closeMobilePanel}>

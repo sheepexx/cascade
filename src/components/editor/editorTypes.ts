@@ -9,6 +9,7 @@ import type { ReactNode, Ref } from "react";
 import type { CornerWidgetId } from "../../lib/editorDock";
 import { type AudioSeekSignal, type AudioSeekTransition } from "../../lib/audioSeek";
 import type { EditorViewportChannel } from "../../lib/editorViewport";
+import type { EditorComment } from "../../lib/commentLayout";
 import type { EditorTool } from "../../lib/placementTool";
 import type { PlaytestScoreStore } from "../../lib/playtestScoreStore";
 import type { OsuTimestamp } from "../../lib/osuTimestamp";
@@ -25,6 +26,13 @@ export type HitsoundSource = {
 };
 
 export type ManiaEditorProps = {
+  comments?: EditorComment[];
+  commentOwnerId?: string | null;
+  onOpenComment?: (comment: EditorComment) => void;
+  onOpenDifficultyComments?: () => void;
+  /** Delivered after the referenced difficulty mounts, then acknowledged once. */
+  timestampRequest?: OsuTimestamp | null;
+  onTimestampHandled?: () => void;
   mobile?: boolean;
   touchMode?: "move" | "note" | "select" | "erase";
   controlsRef?: Ref<MobileEditorControls>;
