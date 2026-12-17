@@ -6,9 +6,9 @@ export function clampUiScale(value: number): number {
   return Math.max(MIN_UI_SCALE, Math.min(MAX_UI_SCALE, value));
 }
 
-export function uiScaleFromWheel(current: number, deltaY: number): number {
+export function uiScaleFromWheel(current: number, deltaY: number, steps = 1): number {
   if (deltaY === 0) return clampUiScale(current);
-  const direction = deltaY < 0 ? 1 : -1;
+  const direction = (deltaY < 0 ? 1 : -1) * steps;
   return (
     Math.round(clampUiScale(current + direction * UI_SCALE_STEP) * 100) / 100
   );

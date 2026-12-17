@@ -113,7 +113,7 @@ export function PresetBrowserModal({
         </p>
       )}
       {filtered && filtered.length > 0 && (
-        <div className="skeleton-swap-in grid gap-3 sm:grid-cols-2">
+        <div className="skeleton-swap-in grid grid-cols-1 gap-3 sm:grid-cols-2">
           {filtered.map((p) => (
             <div
               key={p.id}

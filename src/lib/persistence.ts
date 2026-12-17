@@ -20,6 +20,8 @@ import { computeStarRating } from "./starRating";
 // Type-only in the other direction, so this pair does not cycle at runtime.
 import { mirrorProject } from "./projectVault";
 import { t } from "./i18n/core";
+import type { MergeableChart } from "./chartMerge";
+import { deleteLocalComments } from "./localComments";
 
 const DB_NAME = "mania-editor";
 const STORE = "project";
@@ -76,7 +78,35 @@ export type SavedProject = {
   sampleFiles?: { name: string; blob: Blob }[];
   background?: { name: string; blob: Blob } | null;
   skin?: { name: string; blob: Blob } | null;
+  /** Set on a cloud map's copy on this device (see CloudCopyLink). */
+  cloud?: CloudCopyLink;
 };
+
+/**
+ * Which cloud map a copy on this device belongs to, and the cloud save it was
+ * last in step with. Edits made since (offline, or not yet saved when the map
+ * was closed) are merged onto that save when the map next opens, the same
+ * way a collaborator's save is merged into an open map.
+ */
+export type CloudCopyLink = {
+  projectId: string;
+  owner: string | null;
+  role: "owner" | "editor" | "viewer" | null;
+  /** The cloud revision `base` is; null on a database from before migration 0033. */
+  revision: number | null;
+  /** The chart as that cloud save had it. */
+  base: MergeableChart | null;
+};
+
+/** A cloud map's copy on this device is saved under this local id. */
+export function cloudCopyId(projectId: string): string {
+  return `cloud-${projectId}`;
+}
+
+/** The cloud map a local id is the device copy of, or null for a local map. */
+export function cloudIdOfCopy(localId: string): string | null {
+  return localId.startsWith("cloud-") ? localId.slice("cloud-".length) || null : null;
+}
 
 export type LocalProjectDifficulty = {
   name: string;
@@ -855,6 +885,8 @@ export async function clearProject(localId: string = KEY): Promise<void> {
     store.delete(summaryKeyFor(key));
   });
   lastMediaSignature.delete(key);
+  // A deleted map's notes to itself go with it.
+  await deleteLocalComments(localId).catch(() => {});
 }
 
 export function savePreferences(prefs: AppSettings): void {

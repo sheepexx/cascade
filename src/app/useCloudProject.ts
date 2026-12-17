@@ -10,6 +10,8 @@ import {
   saveProjectCloud,
 } from "../lib/cloud";
 import { normalizedChart, type CloudSync } from "../lib/cloudSync";
+import { isOfflineError, linkUploadedMap, loadCloudCopy, type CloudCopy } from "../lib/cloudCopies";
+import { cloudCopyId, cloudIdOfCopy, type SavedProject } from "../lib/persistence";
 import type { AccessRole } from "../lib/collab";
 import { myAccess } from "../lib/collab";
 import type { SampleFile } from "../lib/mapSamples";
@@ -27,6 +29,7 @@ import type {
 import { DEFAULT_VIEW } from "../types";
 import type { ModalId } from "./appTypes";
 import { decodeJwtClaims } from "./appUtils";
+import { t } from "../lib/i18n/core";
 
 /**
  * Saving the open map to the cloud and opening a cloud map. A first save
@@ -38,9 +41,21 @@ import { decodeJwtClaims } from "./appUtils";
 /** How long opening a map waits for the previous map's last save. */
 const FLUSH_BEFORE_OPEN_MS = 10_000;
 
+/** How opening a cloud map went. */
+export type CloudOpenResult =
+  | "opened"
+  /** From this device's copy, whose edits the cloud didn't have yet. */
+  | "resumed"
+  /** From this device's copy, because the cloud couldn't be reached. */
+  | "offline"
+  /** The cloud couldn't be reached and this device has no copy. */
+  | "unreachable"
+  | "failed";
+
 export function useCloudProject({
   activeId,
   announceCloudSave,
+  applySavedProject,
   assetAttemptsRef,
   audioFiles,
   authUser,
@@ -69,6 +84,7 @@ export function useCloudProject({
   setCloudOwnerId,
   setCloudProjectId,
   setImportingMap,
+  setLocalProjectId,
   setModal,
   setMyRole,
   setView,
@@ -76,6 +92,8 @@ export function useCloudProject({
   view,
 }: {
   activeId: string;
+  /** Puts a map saved on this device into the editor, under the given local id. */
+  applySavedProject: (saved: SavedProject, localId: string) => void;
   /** Tells collaborators about an explicit save, naming its revision. */
   announceCloudSave: (stamp: CloudSyncStamp) => void;
   assetAttemptsRef: MutableRefObject<Map<string, number>>;
@@ -109,6 +127,7 @@ export function useCloudProject({
   setCloudOwnerId: Dispatch<SetStateAction<string | null>>;
   setCloudProjectId: Dispatch<SetStateAction<string | null>>;
   setImportingMap: Dispatch<SetStateAction<boolean>>;
+  setLocalProjectId: Dispatch<SetStateAction<string>>;
   setModal: Dispatch<SetStateAction<ModalId>>;
   setMyRole: Dispatch<SetStateAction<AccessRole>>;
   setView: Dispatch<SetStateAction<ViewState>>;
@@ -224,6 +243,13 @@ export function useCloudProject({
       if (!cloudProjectId) {
         setCloudOwnerId(authUser.id);
         setMyRole("owner");
+        // The local map is the cloud map from now on: it lists once, as the
+        // cloud map, and this device keeps the cloud map's own copy, which
+        // opens offline and syncs back. The local original stays, unlisted.
+        if (cloudIdOfCopy(localProjectId) !== id) {
+          linkUploadedMap(localProjectId, id);
+          setLocalProjectId(cloudCopyId(id));
+        }
       }
       setCloudSaveStatus("saved");
       playUiSound("saveToCloudDone");
@@ -267,6 +293,7 @@ export function useCloudProject({
     setCloudError,
     setCloudOwnerId,
     setCloudProjectId,
+    setLocalProjectId,
     setMyRole,
     cloudSync,
     localEditVersionRef,
@@ -289,7 +316,41 @@ export function useCloudProject({
     recoverySaveToken,
   ]);
 
-  const loadCloudProject = useCallback(async (id: string) => {
+  /**
+   * Opens this device's copy of a cloud map as that map: from the cloud save
+   * it was last in step with, so its own edits count as unsaved and the
+   * session saves them, merging in anything newer the cloud has, as soon as
+   * it can reach it.
+   */
+  const resumeCloudCopy = useCallback((copy: CloudCopy) => {
+    const { saved, link } = copy;
+    applySavedProject(saved, cloudCopyId(link.projectId));
+    publishedAssetBlobsRef.current = new Map([
+      ...(saved.audioFiles ?? []).map((a) => [`audio:${a.name}`, a.blob] as const),
+      ...(saved.backgroundFiles ?? []).map((b) => [`bg:${b.name}`, b.blob] as const),
+    ]);
+    assetAttemptsRef.current.clear();
+    // After applySavedProject, which clears the cloud link for a plain import.
+    setCloudProjectId(link.projectId);
+    setCloudOwnerId(link.owner);
+    setMyRole(link.role);
+    opUndoRef.current = [];
+    opRedoRef.current = [];
+    const editVersion = localEditVersionRef.current;
+    cloudSync.reset(link.base, link.revision, editVersion);
+    if (copy.unsynced) {
+      localEditVersionRef.current = editVersion + 1;
+      pendingDocSyncRef.current = true;
+    }
+    const me = authUserRef.current;
+    if (me && link.owner !== me.id) {
+      myAccess(link.projectId, me.id)
+        .then(setMyRole)
+        .catch(() => {});
+    }
+  }, [applySavedProject, assetAttemptsRef, authUserRef, cloudSync, localEditVersionRef, opRedoRef, opUndoRef, pendingDocSyncRef, publishedAssetBlobsRef, setCloudOwnerId, setCloudProjectId, setMyRole]);
+
+  const loadCloudProject = useCallback(async (id: string): Promise<CloudOpenResult> => {
     setCloudError(null);
     setModal(null);
     setImportingMap(true);
@@ -303,6 +364,15 @@ export function useCloudProject({
     // Drops any save or merge still queued for the map being closed.
     cloudSync.reset(null, null);
     localEditVersionRef.current = 0;
+    // Edits this device holds that the cloud doesn't (made offline, or not
+    // saved before the map closed) open first and go up merged; opening the
+    // cloud's copy instead would save over them.
+    const copy = await loadCloudCopy(id);
+    if (copy?.unsynced) {
+      resumeCloudCopy(copy);
+      setImportingMap(false);
+      return "resumed";
+    }
     try {
       const proj = await loadProjectCloud(id);
       void logAnalyticsEvent("collab_joined", authUserRef.current?.id).catch(
@@ -357,14 +427,24 @@ export function useCloudProject({
       if (typeof remembered.playheadMs === "number") {
         pendingSeekRef.current = remembered.playheadMs;
       }
+      return "opened";
     } catch (err) {
+      if (isOfflineError(err)) {
+        if (copy) {
+          resumeCloudCopy(copy);
+          return "offline";
+        }
+        setCloudError(t("cloud.offlineNoCopy"));
+        return "unreachable";
+      }
       setCloudError(
         err instanceof Error ? err.message : "Couldn't load that map.",
       );
+      return "failed";
     } finally {
       setImportingMap(false);
     }
-  }, [assetAttemptsRef, cloudSync, flushPendingCloudSave, localEditVersionRef, opRedoRef, opUndoRef, pendingDocSyncRef, pendingSeekRef, publishedAssetBlobsRef, replaceProject, authUserRef, setBgScope, setCloudError, setCloudOwnerId, setCloudProjectId, setImportingMap, setModal, setMyRole, setView]);
+  }, [resumeCloudCopy, assetAttemptsRef, cloudSync, flushPendingCloudSave, localEditVersionRef, opRedoRef, opUndoRef, pendingDocSyncRef, pendingSeekRef, publishedAssetBlobsRef, replaceProject, authUserRef, setBgScope, setCloudError, setCloudOwnerId, setCloudProjectId, setImportingMap, setModal, setMyRole, setView]);
 
   return {
     cloudSaveStatus,

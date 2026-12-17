@@ -7,6 +7,9 @@ export type BrowseDifficulty = {
 export type BrowseEntry = {
   title: string;
   artist: string;
+  /** The names in their original script, when the map has them. */
+  titleUnicode?: string;
+  artistUnicode?: string;
   creator: string;
   tags?: string | null;
   updatedAt: number;
@@ -40,7 +43,14 @@ export function parseQuery(query: string): {
 }
 
 export function entryHaystack(entry: BrowseEntry): string {
-  const parts = [entry.title, entry.artist, entry.creator, entry.tags ?? ""];
+  const parts = [
+    entry.title,
+    entry.artist,
+    entry.titleUnicode ?? "",
+    entry.artistUnicode ?? "",
+    entry.creator,
+    entry.tags ?? "",
+  ];
   for (const diff of entry.difficulties ?? []) {
     parts.push(diff.name, `${diff.keyCount}k`);
   }

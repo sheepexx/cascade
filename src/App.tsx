@@ -21,7 +21,7 @@ import type { ImportProblem, SetImportError } from "./lib/importErrors";
 import { describeImportFailure } from "./lib/importErrors";
 import { buildPaletteCommands } from "./app/paletteCommands";
 import { useEditorHotkeys } from "./app/useEditorHotkeys";
-import { useCloudProject } from "./app/useCloudProject";
+import { useCloudProject, type CloudOpenResult } from "./app/useCloudProject";
 import { useLocalSave } from "./app/useLocalSave";
 import { useFilesInUse } from "./app/useFilesInUse";
 import { useRecoveryActions } from "./app/useRecoveryActions";
@@ -255,8 +255,10 @@ import {
   saveViewPreferences,
   loadViewPreferences,
   projectStorageKey,
+  type CloudCopyLink,
   type SavedProject,
 } from "./lib/persistence";
+import { cloudMapOf } from "./lib/cloudCopies";
 import { type RecoveryChart, type RecoveryMedia } from "./lib/recovery";
 import { useProjectRecovery } from "./hooks/useProjectRecovery";
 import {
@@ -283,6 +285,8 @@ import { hasSv } from "./lib/sv";
 import { barlineTimes } from "./lib/barlines";
 import { editorKeyLabel, normalizeEditorKeybinds } from "./lib/editorKeybinds";
 import { MAX_UI_SCALE, MIN_UI_SCALE, uiScaleFromWheel } from "./lib/uiScale";
+import { createWheelStepper, wheelInput } from "./lib/wheelSteps";
+import { LOCAL_COMMENT_AUTHOR_ID } from "./lib/localComments";
 import { OnScreenDisplay } from "./components/ui/OnScreenDisplay";
 import { osdRange, osdToggle, type OsdNotice } from "./lib/osd";
 import {
@@ -299,6 +303,8 @@ import { remapBookmarkLabels } from "./lib/bookmarks";
 
 /** Lane width for the skin dialog's playfield, independent of the user's own. */
 const SKIN_PREVIEW_SCALE = 0.7;
+/** Trackpad pixels per Alt+wheel step (a zoom level, five percent of volume). */
+const ALT_WHEEL_STEP_PX = 50;
 /** How long editing has to pause before AiMod re-checks in the background. */
 const AIMOD_BACKGROUND_DELAY_MS = 2000;
 
@@ -539,6 +545,12 @@ export default function App() {
   const importStartedRef = useRef(false);
 
   const [myRole, setMyRole] = useState<AccessRole>(null);
+  const cloudOwnerIdRef = useRef(cloudOwnerId);
+  cloudOwnerIdRef.current = cloudOwnerId;
+  const myRoleRef = useRef(myRole);
+  myRoleRef.current = myRole;
+  /** A cloud map's copy opened as a local map (signed out): its link, kept through its saves. */
+  const keptCloudLinkRef = useRef<{ localId: string; link: CloudCopyLink } | null>(null);
   const [commentsOpen, setCommentsOpen] = useState(false);
   const [commentTimestamp, setCommentTimestamp] = useState<{ difficultyId: string; stamp: OsuTimestamp } | null>(null);
   const [commentFocus, setCommentFocus] = useState<CommentFocus | null>(null);
@@ -546,10 +558,26 @@ export default function App() {
     () => (authUser ? { id: authUser.id, username: authUser.username, osu_id: authUser.osu_id } : null),
     [authUser],
   );
+  // A local map's comments stay on this device, posted as its own mapper.
+  const localCommentAuthor = useMemo(
+    () => ({
+      id: LOCAL_COMMENT_AUTHOR_ID,
+      username: authUser?.username ?? t("comments.localAuthor"),
+      osu_id: authUser?.osu_id ?? null,
+    }),
+    [authUser, t],
+  );
+  const commentsMe = cloudProjectId ? commentAuthor : projectStarted ? localCommentAuthor : null;
+  const commentsProjectId = cloudProjectId ?? (projectStarted ? localProjectId : null);
   // Kept live while the map is open, so the header and the panel's tab can
   // count what is new and still open with the panel closed.
-  const projectComments = useProjectComments(cloudProjectId, commentAuthor);
-  const commentsAvailable = !!cloudProjectId && !!commentAuthor;
+  const projectComments = useProjectComments(
+    commentsProjectId,
+    commentsMe,
+    cloudProjectId ? "cloud" : "local",
+  );
+  const commentsOwnerId = cloudProjectId ? cloudOwnerId : LOCAL_COMMENT_AUTHOR_ID;
+  const commentsAvailable = !!commentsProjectId && !!commentsMe;
   const commentUnreadCount = projectComments.unreadCount;
   const commentOpenCount = projectComments.openCount;
   const [bookmarkLoop, setBookmarkLoop] = useState<BookmarkLoopState | null>(
@@ -569,8 +597,8 @@ export default function App() {
   const activeCommentMarkers = useMemo<(EditorComment & { color: string })[]>(
     () =>
       projectComments.threads
-        // A switch can briefly leave the previous project's subscription data in state.
-        .filter((th) => th.channel === "timeline" && th.root.project_id === cloudProjectId && th.root.difficulty_id === active.id)
+        // Both local and cloud projects can briefly retain the previous map's threads.
+        .filter((th) => th.channel === "timeline" && th.root.project_id === commentsProjectId && th.root.difficulty_id === active.id)
         .map((th) => ({
           id: th.root.id,
           time_ms: th.root.time_ms ?? 0,
@@ -581,7 +609,7 @@ export default function App() {
           kind: th.kind,
           color: KIND_STYLE[th.kind].hex,
         })),
-    [projectComments.threads, cloudProjectId, active.id, t],
+    [projectComments.threads, commentsProjectId, active.id, t],
   );
   const activeBookmarkLoop =
     bookmarkLoop?.diffId === active.id ? bookmarkLoop : null;
@@ -968,15 +996,15 @@ export default function App() {
     [selectVolumeMeter],
   );
   const adjustVolumeMeter = useCallback(
-    (meter: VolumeMeter, deltaY: number) => {
+    (meter: VolumeMeter, deltaY: number, steps = 1) => {
       if (meter === "music") {
         const controller = audioCtlRef.current;
-        controller.setVolume(volumeFromWheel(controller.getVolume(), deltaY));
+        controller.setVolume(volumeFromWheel(controller.getVolume(), deltaY, steps));
       } else {
         const key = meter === "master" ? "masterVolume" : "hitsoundVolume";
         setAppSettings((settings) => ({
           ...settings,
-          [key]: volumeFromWheel(settings[key], deltaY),
+          [key]: volumeFromWheel(settings[key], deltaY, steps),
         }));
       }
       setVolumeHudKey((value) => value + 1);
@@ -986,14 +1014,20 @@ export default function App() {
 
   useEffect(() => {
     const onContextMenu = (e: MouseEvent) => e.preventDefault();
+    // A wheel notch is one step; a trackpad's swipe is added up into steps.
+    const altStepper = createWheelStepper();
     const onWheel = (e: WheelEvent) => {
       if (e.altKey) {
         e.preventDefault();
-        if (e.deltaY !== 0) {
+        const signed = altStepper.take(wheelInput(e), ALT_WHEEL_STEP_PX);
+        if (signed !== 0) {
+          // The helpers read the direction from a delta's sign.
+          const deltaY = signed;
+          const steps = Math.abs(signed);
           const action = appSettingsRef.current.altWheelAction;
           if (action === "timelineZoom") {
             setView((current) => {
-              const scrollSpeed = timelineZoomFromWheel(current.scrollSpeed, e.deltaY);
+              const scrollSpeed = timelineZoomFromWheel(current.scrollSpeed, deltaY, steps);
               announceShortcut(
                 osdRange(t("osd.timelineZoom"), String(scrollSpeed), scrollSpeed, MIN_SCROLL_SPEED, MAX_SCROLL_SPEED, ["Alt", t("osd.wheel")]),
               );
@@ -1003,7 +1037,8 @@ export default function App() {
             setAppSettings((settings) => {
               const playfieldScale = playfieldScaleFromWheel(
                 settings.playfieldScale,
-                e.deltaY,
+                deltaY,
+                steps,
               );
               announceShortcut(
                 osdRange(t("osd.playfieldSize"), `${Math.round(playfieldScale * 100)}%`, playfieldScale, MIN_PLAYFIELD_SCALE, MAX_PLAYFIELD_SCALE, ["Alt", t("osd.wheel")]),
@@ -1011,10 +1046,10 @@ export default function App() {
               return { ...settings, playfieldScale };
             });
           } else if (action === "volume") {
-            adjustVolumeMeter(volumeTargetRef.current, e.deltaY);
+            adjustVolumeMeter(volumeTargetRef.current, deltaY, steps);
           } else {
             setAppSettings((settings) => {
-              const uiScale = uiScaleFromWheel(settings.uiScale, e.deltaY);
+              const uiScale = uiScaleFromWheel(settings.uiScale, deltaY, steps);
               announceShortcut(
                 osdRange(t("osd.interfaceSize"), `${Math.round(uiScale * 100)}%`, uiScale, MIN_UI_SCALE, MAX_UI_SCALE, ["Alt", t("osd.wheel")]),
               );
@@ -2401,7 +2436,9 @@ export default function App() {
       try {
         const saved = await loadProject(id).catch(() => null);
         if (!saved) return;
-        applySavedProject(saved, saved.localId ?? id);
+        const localId = saved.localId ?? id;
+        applySavedProject(saved, localId);
+        keptCloudLinkRef.current = saved.cloud ? { localId, link: saved.cloud } : null;
       } finally {
         setImportingMap(false);
       }
@@ -2901,6 +2938,22 @@ export default function App() {
     t,
     viewRef,
   });
+  // A cloud map's copy here remembers the cloud save it is in step with, so
+  // it can open offline and its edits can be merged back later.
+  const cloudCopyLink = useCallback((): CloudCopyLink | undefined => {
+    const projectId = cloudProjectIdRef.current;
+    if (projectId) {
+      return {
+        projectId,
+        owner: cloudOwnerIdRef.current,
+        role: myRoleRef.current,
+        revision: cloudSync.revision,
+        base: cloudSync.baseChart,
+      };
+    }
+    const kept = keptCloudLinkRef.current;
+    return kept && kept.localId === localProjectIdRef.current ? kept.link : undefined;
+  }, [cloudProjectIdRef, cloudSync, localProjectIdRef]);
   const {
     handleSave,
     saveErrorDetail,
@@ -2909,6 +2962,7 @@ export default function App() {
   } = useLocalSave({
     activeId,
     appSettings,
+    cloudLink: cloudCopyLink,
     audioFiles: inUse.audio,
     bgFiles: inUse.bg,
     bgScope,
@@ -2935,6 +2989,7 @@ export default function App() {
   } = useCloudProject({
     activeId,
     announceCloudSave,
+    applySavedProject,
     assetAttemptsRef,
     audioFiles: inUse.audio,
     authUser,
@@ -2963,6 +3018,7 @@ export default function App() {
     setCloudOwnerId,
     setCloudProjectId,
     setImportingMap,
+    setLocalProjectId,
     setModal,
     setMyRole,
     setView,
@@ -2972,6 +3028,38 @@ export default function App() {
   useEffect(() => {
     if (saveStatus === "saved" || cloudSaveStatus === "saved") setFeedbackTaskKey((key) => key + 1);
   }, [saveStatus, cloudSaveStatus]);
+
+  /** Opens a cloud map, from this device's copy when the cloud can't be reached. */
+  const openCloudMap = useCallback(
+    async (id: string): Promise<CloudOpenResult> => {
+      const result = await loadCloudProject(id);
+      if (result === "offline") setImportNotice(t("cloud.openedOffline"));
+      else if (result === "resumed") setImportNotice(t("cloud.resumedCopy"));
+      return result;
+    },
+    [loadCloudProject, t],
+  );
+
+  /**
+   * Opens a start-menu local entry. A cloud map's copy, or a local map saved
+   * to the cloud from here, opens as the cloud map when signed in; when that
+   * fails it opens as the local map it is.
+   */
+  const openLocalEntry = useCallback(
+    async (id: string) => {
+      const cloudId = authUser ? cloudMapOf(id) : null;
+      if (!cloudId) {
+        await loadLocalProject(id);
+        return;
+      }
+      const result = await openCloudMap(cloudId);
+      if (result === "failed" || result === "unreachable") {
+        setCloudError(null);
+        await loadLocalProject(id);
+      }
+    },
+    [authUser, loadLocalProject, openCloudMap, setCloudError],
+  );
 
   const {
     dismissInboxNotification,
@@ -3497,15 +3585,15 @@ export default function App() {
     cornerHeights[corner] > 0 ? `calc(${cornerHeights[corner]}px + 0.75rem)` : "0px";
 
   const renderCommentsPanel = () =>
-    cloudProjectId && commentAuthor ? (
+    commentsProjectId && commentsMe ? (
       <Suspense fallback={null}>
         <CommentsPanel
-          key={cloudProjectId}
+          key={commentsProjectId}
           data={projectComments}
-          me={commentAuthor}
-          projectId={cloudProjectId}
-          ownerId={cloudOwnerId}
-          canModerate={myRole === "owner" || myRole === "editor"}
+          me={commentsMe}
+          projectId={commentsProjectId}
+          ownerId={commentsOwnerId}
+          canModerate={!cloudProjectId || myRole === "owner" || myRole === "editor"}
           difficulties={difficulties}
           activeDiffId={active.id}
           onSelectDifficulty={setActiveId}
@@ -3527,6 +3615,7 @@ export default function App() {
   const centerView = (
           <HudPreviewViewport
             editing={playtest.hudEditing}
+            phone={phoneViewport}
             footer={
               playtest.hudEditing ? (
                 <HudScrubber
@@ -3564,7 +3653,7 @@ export default function App() {
                 patternTitle={displaySong(meta, preferOriginalMetadata, " – ")}
                 difficultyName={active.name}
                 comments={commentsAvailable ? activeCommentMarkers : undefined}
-                commentOwnerId={cloudOwnerId}
+                commentOwnerId={commentsOwnerId}
                 onOpenComment={appSettings.showEditorComments ? openEditorComment : undefined}
                 timestampRequest={commentTimestamp?.difficultyId === active.id ? commentTimestamp.stamp : null}
                 onTimestampHandled={acknowledgeCommentTimestamp}
@@ -4347,9 +4436,9 @@ export default function App() {
             setModal(null);
             setPackCreatorOpen(true);
           }}
-          onOpenLocalProject={(id) => void loadLocalProject(id)}
+          onOpenLocalProject={(id) => void openLocalEntry(id)}
           preferOriginalMetadata={preferOriginalMetadata}
-          onOpenCloudProject={(id) => void loadCloudProject(id)}
+          onOpenCloudProject={(id) => void openCloudMap(id)}
         />
       )}
       {modalMounted("versionHistory") && (
@@ -4380,9 +4469,9 @@ export default function App() {
           accountsEnabled={featureFlags.cloud_accounts}
           onNewMap={() => setModal("newMap")}
           onTryMaps={() => setModal("sampleMaps")}
-          onOpenLocalProject={(id) => void loadLocalProject(id)}
+          onOpenLocalProject={(id) => void openLocalEntry(id)}
           preferOriginalMetadata={preferOriginalMetadata}
-          onOpenCloudProject={(id) => void loadCloudProject(id)}
+          onOpenCloudProject={(id) => void openCloudMap(id)}
         />
       )}
       {modalMounted("import") && (
@@ -5138,7 +5227,7 @@ export default function App() {
             }}
             onOpenCloudProject={(id) => {
               closeSocial();
-              void loadCloudProject(id);
+              void openCloudMap(id);
             }}
             onOpenBeatmapset={
               featureFlags.beatmap_import && import.meta.env.VITE_WORKER_URL

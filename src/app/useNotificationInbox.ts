@@ -66,7 +66,7 @@ export function useNotificationInbox({
   authUser: AuthUser | null;
   authUserRef: MutableRefObject<AuthUser | null>;
   cloudProjectIdRef: MutableRefObject<string | null>;
-  loadCloudProject: (id: string) => Promise<void>;
+  loadCloudProject: (id: string) => Promise<unknown>;
   /** Opens an in-app path (a profile, a conversation); false when it can't. */
   openInternal?: (path: string) => boolean;
 }) {

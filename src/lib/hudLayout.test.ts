@@ -2,6 +2,8 @@ import { describe, expect, it } from "vitest";
 import { DEFAULT_APP_SETTINGS } from "../types";
 import {
   HUD_PANEL_WIDTH,
+  HUD_PHONE_SCRUBBER_HEIGHT,
+  hudPhonePreviewGeometry,
   hudPreviewGeometry,
   normalizeHudLayout,
   normalizePhoneHud,
@@ -38,6 +40,30 @@ describe("hudPreviewGeometry", () => {
     expect(Number.isFinite(preview.scale)).toBe(true);
     expect(preview.width).toBeGreaterThan(0);
     expect(preview.height).toBeGreaterThan(0);
+  });
+});
+
+describe("hudPhonePreviewGeometry", () => {
+  it.each([[375, 667], [430, 932], [667, 375]])(
+    "fits a %i × %i phone's whole stage above the panel sheet, centred",
+    (width, height) => {
+      const sheet = Math.round(height * 0.3);
+      const preview = hudPhonePreviewGeometry(width, height, sheet);
+      expect(preview.width).toBe(width);
+      expect(preview.height).toBe(height);
+      expect(preview.top).toBe(0);
+      expect(preview.height * preview.scale + HUD_PHONE_SCRUBBER_HEIGHT).toBeCloseTo(height - sheet);
+      expect(preview.left * 2 + preview.width * preview.scale).toBeCloseTo(width);
+      // The side-panel fit this replaces left an iPhone SE a sliver.
+      expect(preview.scale).toBeGreaterThan(0.5);
+      expect(hudPreviewGeometry(375, 667).scale).toBeLessThan(0.01);
+    },
+  );
+
+  it("never shrinks the stage away under a sheet that covers the screen", () => {
+    const preview = hudPhonePreviewGeometry(375, 667, 667);
+    expect(preview.scale).toBeGreaterThan(0);
+    expect(preview.left).toBeGreaterThanOrEqual(0);
   });
 });
 

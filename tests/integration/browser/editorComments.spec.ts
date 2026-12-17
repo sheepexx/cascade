@@ -28,7 +28,13 @@ test("comments pack into both gutters, survive short scrolls and leave after scr
   await first.getByRole("button", { name: /Open .*comment/ }).click();
   await expect(page.getByTestId("comment-open")).toHaveText(id!);
   for (let i = 0; i < 6; i++) {
-    await first.dispatchEvent("wheel", { deltaY: i % 2 ? -35 : 35 });
+    // Like the canvas, a card must consume the gesture before it reaches the page.
+    const cancelled = await first.evaluate((card, deltaY) => {
+      const event = new WheelEvent("wheel", { bubbles: true, cancelable: true, deltaY });
+      card.dispatchEvent(event);
+      return event.defaultPrevented;
+    }, i % 2 ? -35 : 35);
+    expect(cancelled).toBe(true);
     await page.waitForTimeout(35);
     if (i === 0) await expect(page.getByTestId("comment-time")).not.toHaveText("6000");
   }

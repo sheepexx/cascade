@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Modal } from "../ui/Modal";
 import { Button, INPUT_CLASS } from "../ui/Controls";
 import { buttonClass } from "../ui/buttonStyles";
@@ -22,10 +22,13 @@ import {
 import {
   listLocalProjects,
   clearProject,
+  cloudCopyId,
+  cloudIdOfCopy,
   type LocalProjectSummary,
 } from "../../lib/persistence";
 import { formatBytes } from "../../lib/progress";
 import { displayArtist, displayTitle } from "../../lib/metadataDisplay";
+import { cloudMapOf, uploadedMaps } from "../../lib/cloudCopies";
 import {
   BROWSE_SORTS,
   browse,
@@ -70,6 +73,8 @@ function cloudEntry(row: CloudProjectRich): CloudBrowseRow {
     updatedAt: Date.parse(row.updated_at) || 0,
     tags: row.tags ?? null,
     difficulties: row.difficulties ?? null,
+    titleUnicode: row.title_unicode ?? undefined,
+    artistUnicode: row.artist_unicode ?? undefined,
   };
 }
 
@@ -296,18 +301,32 @@ export function WelcomeModal({
     : [];
   const invited = shared.filter((p) => !p.archived);
   const archivedShared = shared.filter((p) => p.archived);
-  const sortedLocal = browse(localProjects ?? [], query, sort);
+  // A cloud map lists once, as the cloud map: its copy on this device and a
+  // local map saved to it from here stay out of Local projects while the
+  // cloud list has it (or is still loading it). Offline, or signed out, they
+  // show, and open the cloud map from this device.
+  const listedLocal = useMemo(() => {
+    if (!localProjects) return null;
+    if (!userId || (!projects && error)) return localProjects;
+    const inCloud = projects ? new Set(projects.map((p) => p.id)) : null;
+    const uploaded = uploadedMaps();
+    return localProjects.filter((p) => {
+      const cloudId = cloudMapOf(p.id, uploaded);
+      return !cloudId || (inCloud !== null && !inCloud.has(cloudId));
+    });
+  }, [localProjects, projects, userId, error]);
+  const sortedLocal = browse(listedLocal ?? [], query, sort);
 
   useEffect(() => {
     setPages(EMPTY_PAGES);
   }, [query, sort, open]);
 
   useEffect(() => {
-    if (!localProjects) return;
-    const local = Math.min(MAX_CARDS, localProjects.length);
+    if (!listedLocal) return;
+    const local = Math.min(MAX_CARDS, listedLocal.length);
     setCardCounts((prev) => (prev.local === local ? prev : { ...prev, local }));
     rememberCardCounts({ local });
-  }, [localProjects]);
+  }, [listedLocal]);
 
   useEffect(() => {
     if (!projects) return;
@@ -391,6 +410,11 @@ export function WelcomeModal({
         } else {
           await deleteProjectCloud(id);
           setProjects((prev) => prev?.filter((p) => p.id !== id) ?? null);
+          // Its copy on this device goes too, rather than turning up in
+          // Local projects. A local map it was saved from comes back there.
+          const copy = cloudCopyId(id);
+          await clearProject(copy).catch(() => {});
+          setLocalProjects((prev) => prev?.filter((p) => p.id !== copy) ?? null);
         }
       } catch (e) {
         setError(
@@ -591,7 +615,7 @@ export function WelcomeModal({
           <SkeletonListRows count={cardCounts.local} columns label={t("common.loading")} />
         ) : sortedLocal.length === 0 ? (
           <SectionMessage>
-            {localProjects.length === 0
+            {(listedLocal ?? localProjects).length === 0
               ? t("startModal.noLocalSaves")
               : t("startModal.noSearchMatches")}
           </SectionMessage>
@@ -600,6 +624,7 @@ export function WelcomeModal({
             {visibleLocal.map((p) => (
               <ProjectCard
                 key={p.id}
+                badge={cloudIdOfCopy(p.id) ? t("startModal.badgeCloudCopy") : undefined}
                 title={displayTitle(p, preferOriginalMetadata) || t("common.untitled")}
                 subtitle={subtitleOf(displayArtist(p, preferOriginalMetadata), p.creator)}
                 note={t("startModal.projectNote", {
@@ -674,8 +699,8 @@ export function WelcomeModal({
               {visibleCloud.map((p) => (
                 <ProjectCard
                   key={p.id}
-                  title={p.title || t("common.untitled")}
-                  subtitle={subtitleOf(p.artist, p.creator)}
+                  title={displayTitle(p, preferOriginalMetadata) || t("common.untitled")}
+                  subtitle={subtitleOf(displayArtist(p, preferOriginalMetadata), p.creator)}
                   note={t("startModal.savedOn", {
                     date: new Date(p.updated_at).toLocaleDateString(locale),
                   })}
@@ -738,8 +763,8 @@ export function WelcomeModal({
                 <ProjectCard
                   key={p.id}
                   badge={t("startModal.badgeInvited")}
-                  title={p.title || t("common.untitled")}
-                  subtitle={subtitleOf(p.artist, p.creator)}
+                  title={displayTitle(p, preferOriginalMetadata) || t("common.untitled")}
+                  subtitle={subtitleOf(displayArtist(p, preferOriginalMetadata), p.creator)}
                   note={
                     ownerName
                       ? t("startModal.sharedBy", { name: ownerName })
@@ -792,8 +817,8 @@ export function WelcomeModal({
                 <ProjectCard
                   key={p.id}
                   badge={t("startModal.archived")}
-                  title={p.title || t("common.untitled")}
-                  subtitle={subtitleOf(p.artist, p.creator)}
+                  title={displayTitle(p, preferOriginalMetadata) || t("common.untitled")}
+                  subtitle={subtitleOf(displayArtist(p, preferOriginalMetadata), p.creator)}
                   thumbUrl={p.bg_path ? cloudThumbs[p.bg_path] : undefined}
                   thumbPending={!!p.bg_path && !cloudThumbs[p.bg_path]}
                   participants={othersOf(p.participants, user.id)}
@@ -1100,7 +1125,7 @@ function SectionMessage({ children }: { children: React.ReactNode }) {
 
 function CardGrid({ children }: { children: React.ReactNode }) {
   return (
-    <div className="skeleton-swap-in grid gap-x-3 gap-y-0.5 sm:grid-cols-2">
+    <div className="skeleton-swap-in grid grid-cols-1 gap-x-3 gap-y-0.5 sm:grid-cols-2">
       {children}
     </div>
   );

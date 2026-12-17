@@ -45,7 +45,7 @@ export const EditorComments = forwardRef<EditorCommentsHandle, {
   ownerId: string | null;
   onOpen: (comment: EditorComment) => void;
   onTimestamp: (timestamp: OsuTimestamp) => void;
-  onWheel: (event: React.WheelEvent) => void;
+  onWheel: (event: WheelEvent) => void;
   onInvalidate: () => void;
 }>(function EditorComments({ comments, ownerId, onOpen, onTimestamp, onWheel, onInvalidate }, ref) {
   const t = useT();
@@ -63,6 +63,23 @@ export const EditorComments = forwardRef<EditorCommentsHandle, {
   const expandedBodyRef = useRef<HTMLDivElement>(null);
   const expansion = useRef({ id: null as string | null, height: COMMENT_HEIGHT });
   const bodyId = useId();
+  const expandedViewportRef = useRef<HTMLDivElement>(null);
+
+  useLayoutEffect(() => {
+    const container = containerRef.current;
+    if (!container) return;
+    // Share the canvas's native wheel handler and trackpad accumulator. Only
+    // the expanded text scrolls on its own, even at either end of the text.
+    const listener = (event: WheelEvent) => {
+      if (event.target instanceof Node && expandedViewportRef.current?.contains(event.target)) {
+        event.stopPropagation();
+        return;
+      }
+      onWheel(event);
+    };
+    container.addEventListener("wheel", listener, { passive: false });
+    return () => container.removeEventListener("wheel", listener);
+  }, [onWheel]);
 
   useImperativeHandle(ref, () => {
     let last = 0;
@@ -398,7 +415,6 @@ export const EditorComments = forwardRef<EditorCommentsHandle, {
         title={comment.body}
         onMouseDown={event => event.preventDefault()}
         onClick={() => onOpen(comment)}
-        onWheel={onWheel}
       />
     ))}
     {mountedComments.map(comment => {
@@ -418,7 +434,6 @@ export const EditorComments = forwardRef<EditorCommentsHandle, {
           className="float-chip pointer-events-auto absolute left-0 top-0 flex flex-col overflow-hidden px-1 py-1 text-left text-xs text-slate-200"
           style={{ height: COMMENT_HEIGHT, opacity: 0, display: "none" }}
           onClick={() => onOpen(comment)}
-          onWheel={onWheel}
         >
           <header className="flex h-6 shrink-0 items-center gap-1">
             <Button size="sm" className="h-6 min-w-0 flex-1 px-2"
@@ -441,8 +456,8 @@ export const EditorComments = forwardRef<EditorCommentsHandle, {
           <div id={contentId} className={`min-h-0 flex-1 px-2 [overflow-wrap:anywhere] ${expanded
             ? "overflow-y-auto overscroll-contain [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
             : "overflow-clip"}`}
-            onClick={expanded ? event => event.stopPropagation() : undefined}
-            onWheel={expanded ? event => event.stopPropagation() : undefined}>
+            ref={expanded ? expandedViewportRef : undefined}
+            onClick={expanded ? event => event.stopPropagation() : undefined}>
             <div ref={expanded ? expandedBodyRef : undefined}>
               <div data-comment-content={comment.id} className="whitespace-pre-wrap">
                 <CommentText text={comment.body} onTimestamp={onTimestamp} />

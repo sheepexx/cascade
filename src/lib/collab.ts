@@ -10,29 +10,71 @@ export type Collaborator = {
   osu_id: number | null;
 };
 
+/** A database without migration 0053's `list_project_collaborators`. */
+function isMissingFunction(error: { code?: string; message: string }): boolean {
+  return (
+    error.code === "PGRST202" ||
+    /could not find (?:the )?function .*list_project_collaborators/i.test(error.message)
+  );
+}
+
+/**
+ * A map's collaborators with their names and avatars. Row-level security keeps
+ * other people's `users` rows unreadable, so the names come from a function
+ * that applies the map's own access instead.
+ */
 export async function listCollaborators(
   projectId: string,
 ): Promise<Collaborator[]> {
   const supabase = await getSupabase();
-  const { data, error } = await supabase
-    .from("project_collaborators")
-    .select("user_id,role,users:user_id(username,avatar_url,osu_id)")
-    .eq("project_id", projectId);
-  if (error) throw new Error(error.message);
-  return (data ?? []).map((row) => {
-    const r = row as Record<string, unknown>;
-    const u = Array.isArray(r.users) ? r.users[0] : r.users;
-    const user = (u ?? {}) as {
-      username?: string;
-      avatar_url?: string;
-      osu_id?: number;
-    };
-    return {
-      user_id: r.user_id as string,
+  const { data, error } = await supabase.rpc("list_project_collaborators", {
+    p_project: projectId,
+  });
+  if (!error) {
+    return ((data ?? []) as Record<string, unknown>[]).map((r) => ({
+      user_id: String(r.user_id),
       role: r.role as CollabRole,
-      username: user.username ?? null,
-      avatar_url: user.avatar_url ?? null,
-      osu_id: user.osu_id ?? null,
+      username: typeof r.username === "string" ? r.username : null,
+      avatar_url: typeof r.avatar_url === "string" ? r.avatar_url : null,
+      osu_id: r.osu_id == null ? null : Number(r.osu_id),
+    }));
+  }
+  if (!isMissingFunction(error)) throw new Error(error.message);
+  return listCollaboratorsBefore0053(projectId);
+}
+
+/**
+ * Until migration 0053 is applied: the collaborator rows, with names and
+ * avatars from the start menu's project list, which already carries them.
+ */
+async function listCollaboratorsBefore0053(
+  projectId: string,
+): Promise<Collaborator[]> {
+  const supabase = await getSupabase();
+  const [rows, projects] = await Promise.all([
+    supabase
+      .from("project_collaborators")
+      .select("user_id,role")
+      .eq("project_id", projectId),
+    supabase.rpc("list_my_projects"),
+  ]);
+  if (rows.error) throw new Error(rows.error.message);
+  const project = ((projects.data ?? []) as {
+    id: string;
+    participants?: { user_id: string; username: string | null; avatar_url: string | null }[];
+  }[]).find((p) => p.id === projectId);
+  const people = new Map(
+    (project?.participants ?? []).map((p) => [p.user_id, p] as const),
+  );
+  return (rows.data ?? []).map((row) => {
+    const r = row as { user_id: string; role: CollabRole };
+    const person = people.get(r.user_id);
+    return {
+      user_id: r.user_id,
+      role: r.role,
+      username: person?.username ?? null,
+      avatar_url: person?.avatar_url ?? null,
+      osu_id: null,
     };
   });
 }

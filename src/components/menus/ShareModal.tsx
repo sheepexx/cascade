@@ -5,6 +5,7 @@ import { Dropdown } from "../ui/Dropdown";
 import { HoldConfirmDialog } from "../ui/HoldConfirmDialog";
 import { SkeletonRows } from "../ui/Skeleton";
 import { TimeAgo } from "../comments/PostText";
+import { Avatar } from "../social/socialUi";
 import { useT } from "../../lib/i18n";
 import {
   listCollaborators,
@@ -228,15 +229,17 @@ export function ShareModal({
                     key={c.user_id}
                     className="flex items-center gap-3 rounded-md bg-white/[0.03] p-2"
                   >
-                    {c.avatar_url && (
-                      <img
-                        src={c.avatar_url}
-                        alt=""
-                        className="h-7 w-7 rounded-full object-cover"
-                      />
-                    )}
-                    <span className="min-w-0 flex-1 truncate text-sm text-slate-200">
-                      {c.username ?? c.user_id.slice(0, 8)}
+                    <Avatar
+                      url={c.avatar_url}
+                      name={c.username ?? "?"}
+                      size="sm"
+                    />
+                    <span
+                      className={`min-w-0 flex-1 truncate text-sm ${
+                        c.username ? "text-slate-200" : "italic text-slate-400"
+                      }`}
+                    >
+                      {c.username ?? t("share.unknownUser")}
                     </span>
                     <Dropdown
                       size="sm"

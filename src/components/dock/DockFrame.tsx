@@ -528,14 +528,21 @@ function DockTab({
       className="dock-tab pointer-events-none absolute z-30"
       style={{ left: x, top: y, transform: `rotate(${rotate}deg)` }}
     >
-      <div className="group pointer-events-auto absolute left-0 h-32 w-11 -translate-y-1/2 overflow-hidden">
+      {/* The tall hover zone lets a tucked-in tab be found and slid out; a tab
+          with an icon always shows in full, so only its button takes clicks
+          and the space around it stays free for a chip floating beside it. */}
+      <div
+        className={`group absolute left-0 h-32 w-11 -translate-y-1/2 overflow-hidden ${
+          icon ? "pointer-events-none" : "pointer-events-auto"
+        }`}
+      >
         <button
           type="button"
           onClick={onToggle}
           title={label}
           aria-label={label}
           aria-expanded={open}
-          className={`absolute left-0 top-1/2 grid h-14 w-8 -translate-y-1/2 place-items-center rounded-r-xl border border-l-0 border-white/10 bg-ink-700/90 text-slate-300 shadow-lg backdrop-blur-sm transition-[transform,background-color,color] duration-200 ease-out hover:bg-ink-600 hover:text-white focus-visible:translate-x-0 group-hover:translate-x-0 ${
+          className={`pointer-events-auto absolute left-0 top-1/2 grid h-14 w-8 -translate-y-1/2 place-items-center rounded-r-xl border border-l-0 border-white/10 bg-ink-700/90 text-slate-300 shadow-lg backdrop-blur-sm transition-[transform,background-color,color] duration-200 ease-out hover:bg-ink-600 hover:text-white focus-visible:translate-x-0 group-hover:translate-x-0 ${
             icon ? (open ? "bg-ink-600 text-white" : "") : "-translate-x-[76%]"
           }`}
         >

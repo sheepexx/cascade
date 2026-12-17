@@ -22,6 +22,30 @@ export function hudPreviewGeometry(width: number, height: number) {
   };
 }
 
+/** The scrubber's strip under the stage on a phone. */
+export const HUD_PHONE_SCRUBBER_HEIGHT = 40;
+const MIN_PHONE_PREVIEW_SCALE = 0.2;
+
+/**
+ * On a phone the panel is a sheet over the bottom of the screen rather than a
+ * column beside the stage, so the stage fits in what the sheet leaves above
+ * it, centred, with the scrubber's strip under it. Fitting it beside a
+ * 380px column, as on a computer, left a 375px-wide phone a 1px preview.
+ */
+export function hudPhonePreviewGeometry(width: number, height: number, sheet: number) {
+  const stageWidth = Math.max(1, width);
+  const stageHeight = Math.max(1, height);
+  const room = stageHeight - Math.max(0, sheet) - HUD_PHONE_SCRUBBER_HEIGHT;
+  const scale = Math.min(1, Math.max(MIN_PHONE_PREVIEW_SCALE, room / stageHeight));
+  return {
+    width: stageWidth,
+    height: stageHeight,
+    left: (stageWidth * (1 - scale)) / 2,
+    top: 0,
+    scale,
+  };
+}
+
 export type PlayfieldBounds = { left: number; width: number; hitY: number; height: number };
 export const MIN_HUD_SCALE = 0.5;
 export const MAX_HUD_SCALE = 2;

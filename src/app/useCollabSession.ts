@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { Dispatch, MutableRefObject, SetStateAction } from "react";
+import { isOfflineError } from "../lib/cloudCopies";
 import { announceSave, useCollab } from "../hooks/useCollab";
 import type { AssetChange, ProjectSyncChange } from "../hooks/useCollab";
 import type { AudioSeekTransition } from "../lib/audioSeek";
@@ -82,6 +83,9 @@ async function loadNormalizedChart(pid: string) {
  * is merged and saved again rather than written over theirs, and a change
  * counts as saved only once the cloud has it.
  */
+/** How often a save waiting for the connection tries again. */
+const OFFLINE_RETRY_MS = 10_000;
+
 export function useCollabSession({
   activeId,
   activeIdRef,
@@ -647,7 +651,12 @@ export function useCollabSession({
       .catch((error) => {
         if (cloudProjectIdRef.current !== pid || !canEditRef.current) return;
         const detail = error instanceof Error ? error.message : t("app.unknownError");
-        liveSaveErrorRef.current = t("app.liveSaveFailed", { detail });
+        // Offline, the edits wait on this device (its copy keeps them) and
+        // go up when the connection is back, which retries straight away.
+        const offline = isOfflineError(error);
+        liveSaveErrorRef.current = offline
+          ? t("cloud.savingWhenOnline")
+          : t("app.liveSaveFailed", { detail });
         setCloudError(liveSaveErrorRef.current);
         if (cloudSyncTimerRef.current !== null) {
           window.clearTimeout(cloudSyncTimerRef.current);
@@ -655,7 +664,7 @@ export function useCollabSession({
         cloudSyncTimerRef.current = window.setTimeout(() => {
           cloudSyncTimerRef.current = null;
           setCloudSyncRetry((value) => value + 1);
-        }, 2_000);
+        }, offline ? OFFLINE_RETRY_MS : 2_000);
       });
   };
 
@@ -755,6 +764,15 @@ export function useCollabSession({
     markRecoverySaved,
     recoverySaveToken,
   ]);
+
+  // Back online: what waited goes up now rather than at the next retry.
+  useEffect(() => {
+    const onOnline = () => {
+      if (pendingDocSyncRef.current) setCloudSyncRetry((value) => value + 1);
+    };
+    window.addEventListener("online", onOnline);
+    return () => window.removeEventListener("online", onOnline);
+  }, []);
 
   // Leaving the tab or the page saves what is waiting right away: through
   // the map's CloudSync when editing is allowed, otherwise (a playtest is
